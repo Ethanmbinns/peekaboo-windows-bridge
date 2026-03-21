@@ -15,6 +15,7 @@ from windows_bridge.utils import safe_call
 
 
 pyautogui.PAUSE = 0
+USER32 = ctypes.windll.user32
 
 
 def rect_to_dict(rect: Any) -> dict[str, int]:
@@ -194,8 +195,10 @@ def _build_window_info(hwnd: int) -> dict[str, Any]:
     process_name, exe = _process_info(pid)
     visible = bool(win32gui.IsWindowVisible(hwnd))
     minimized = bool(win32gui.IsIconic(hwnd))
+    maximized = bool(USER32.IsZoomed(int(hwnd)))
     class_name = safe_call(lambda: win32gui.GetClassName(hwnd), "")
     left, top, right, bottom = rect
+    state = "minimized" if minimized else "maximized" if maximized else "normal"
     return {
         "hwnd": int(hwnd),
         "title": title,
@@ -205,6 +208,8 @@ def _build_window_info(hwnd: int) -> dict[str, Any]:
         "class_name": class_name,
         "visible": visible,
         "minimized": minimized,
+        "maximized": maximized,
+        "state": state,
         "bounds": bounds_dict(left, top, right - left, bottom - top),
         "monitor": safe_call(lambda: get_window_monitor(hwnd), None),
         "is_foreground": int(hwnd) == int(win32gui.GetForegroundWindow()),
@@ -294,6 +299,24 @@ def close_window(hwnd: int) -> dict[str, Any]:
     info = _build_window_info(hwnd)
     win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
     return {"ok": True, "window": info}
+
+
+def set_window_state(hwnd: int, state: str) -> dict[str, Any]:
+    mapping = {
+        "minimize": win32con.SW_MINIMIZE,
+        "maximize": win32con.SW_MAXIMIZE,
+        "restore": win32con.SW_RESTORE,
+    }
+    if state not in mapping:
+        raise RuntimeError(f"Unsupported window state: {state}")
+    win32gui.ShowWindow(int(hwnd), mapping[state])
+    if state != "minimize":
+        try:
+            win32gui.SetForegroundWindow(int(hwnd))
+        except Exception:  # noqa: BLE001
+            pass
+    info = _build_window_info(int(hwnd))
+    return {"ok": True, "state": state, "window": info}
 
 
 def launch_app(command: str, cwd: str | None = None) -> dict[str, Any]:

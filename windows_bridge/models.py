@@ -164,6 +164,11 @@ class WindowMoveToMonitorRequest(BaseModel):
     use_work_area: bool = True
 
 
+class WindowStateRequest(BaseModel):
+    selector: WindowSelector
+    state: Literal["minimize", "maximize", "restore"]
+
+
 class AppLaunchRequest(BaseModel):
     command: str = Field(min_length=1)
     cwd: str | None = None
@@ -211,3 +216,5 @@ class ComputerActionBatchRequest(BaseModel):
     title_contains: str | None = None
     max_depth: int = Field(default=4, ge=1, le=8)
     include_screenshot_base64: bool = True
+    compact: bool = True
+    include_step_results: bool = True

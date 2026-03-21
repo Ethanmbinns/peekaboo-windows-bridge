@@ -11,7 +11,7 @@ import pyautogui
 import win32clipboard
 import win32con
 
-from windows_bridge.config import FAILSAFE_ENABLED, JPEG_QUALITY, SNAPSHOT_MAX_DEPTH, SNAPSHOTS_DIR, VIDEOS_DIR
+from windows_bridge.config import CAPTURES_DIR, FAILSAFE_ENABLED, JPEG_QUALITY, SNAPSHOT_MAX_DEPTH, SNAPSHOTS_DIR, VIDEOS_DIR
 from windows_bridge.models import (
     AppLaunchRequest,
     ClickRequest,
@@ -35,6 +35,7 @@ from windows_bridge.models import (
     WindowMoveToMonitorRequest,
     WindowMoveRequest,
     WindowResizeRequest,
+    WindowStateRequest,
 )
 from windows_bridge.storage import SnapshotStore
 from windows_bridge.uia import find_in_tree, snapshot_from_hwnd
@@ -52,6 +53,7 @@ from windows_bridge.windows import (
     monitor_to_dict,
     move_window_to_monitor,
     resolve_window,
+    set_window_state,
     set_window_bounds,
     switch_to_app,
 )
@@ -112,6 +114,74 @@ class WindowsBridge:
         path = SNAPSHOTS_DIR / filename
         path.write_bytes(image_bytes)
         return path
+
+    def _capture_url(self, path_value: str) -> str | None:
+        try:
+            relative = Path(path_value).resolve().relative_to(CAPTURES_DIR.resolve())
+            return f"/captures/{relative.as_posix()}"
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _window_summary(self, window: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not window:
+            return None
+        return {
+            "hwnd": window.get("hwnd"),
+            "title": window.get("title"),
+            "pid": window.get("pid"),
+            "state": window.get("state"),
+        }
+
+    def _compact_capture(self, capture: dict[str, Any] | None) -> dict[str, Any] | None:
+        if capture is None:
+            return None
+        if "screenshot" in capture:
+            screenshot = capture["screenshot"]
+            compact = {
+                "snapshot_id": capture.get("snapshot_id"),
+                "kind": "snapshot",
+                "mode": capture.get("target", {}).get("mode"),
+                "bounds": capture.get("bounds"),
+                "format": screenshot.get("format"),
+                "image_path": screenshot.get("path"),
+                "image_url": self._capture_url(screenshot.get("path", "")),
+                "window": self._window_summary(capture.get("target", {}).get("window")),
+                "monitor": capture.get("target", {}).get("monitor"),
+            }
+            if screenshot.get("base64"):
+                compact["base64"] = screenshot["base64"]
+            if capture.get("tree") is not None:
+                compact["tree"] = capture["tree"]
+            return compact
+        compact = {
+            "snapshot_id": capture.get("snapshot_id"),
+            "kind": "image",
+            "mode": capture.get("mode"),
+            "bounds": capture.get("bounds"),
+            "format": capture.get("format"),
+            "image_path": capture.get("path"),
+            "image_url": self._capture_url(capture.get("path", "")),
+            "window": self._window_summary(capture.get("window")),
+            "monitor": capture.get("monitor"),
+        }
+        if capture.get("base64"):
+            compact["base64"] = capture["base64"]
+        return compact
+
+    def _compact_action_result(self, action_type: str, result: dict[str, Any]) -> dict[str, Any]:
+        compact = {
+            "step": result.get("step"),
+            "type": action_type,
+            "ok": result.get("ok", True),
+        }
+        for key in ("x", "y", "button", "clicks", "typed_length", "method", "waited_seconds", "key", "keys", "scroll_x", "scroll_y"):
+            if key in result:
+                compact[key] = result[key]
+        if action_type == "screenshot" and result.get("requested_capture"):
+            compact["requested_capture"] = True
+        if action_type == "drag" and "path" in result:
+            compact["path"] = result["path"]
+        return compact
 
     def screenshot(self, payload: ScreenshotRequest) -> dict[str, Any]:
         response: dict[str, Any]
@@ -815,9 +885,11 @@ class WindowsBridge:
             "ok": True,
             "snapshot_id": capture.get("snapshot_id") if capture else None,
             "coordinate_space": "snapshot" if payload.snapshot_id else "screen",
-            "results": results,
-            "capture": capture,
+            "results": [self._compact_action_result(item["type"], item) for item in results] if payload.compact else results,
+            "capture": self._compact_capture(capture) if payload.compact else capture,
         }
+        if not payload.include_step_results:
+            response.pop("results", None)
         computer_call_output = self._computer_call_output(payload.call_id, capture)
         if computer_call_output is not None:
             response["computer_call_output"] = computer_call_output
@@ -854,6 +926,10 @@ class WindowsBridge:
             position=payload.position,
             use_work_area=payload.use_work_area,
         )
+
+    def set_window_state(self, payload: WindowStateRequest) -> dict[str, Any]:
+        window = resolve_window(payload.selector.model_dump())
+        return set_window_state(int(window["hwnd"]), payload.state)
 
     def close_window(self, selector: dict[str, Any]) -> dict[str, Any]:
         window = resolve_window(selector)

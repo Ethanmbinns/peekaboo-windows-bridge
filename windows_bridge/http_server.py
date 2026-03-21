@@ -30,6 +30,7 @@ from windows_bridge.models import (
     WindowMoveRequest,
     WindowResizeRequest,
     WindowSelector,
+    WindowStateRequest,
 )
 
 
@@ -219,6 +220,26 @@ def window_get_monitor(payload: WindowSelector, _: None = Depends(require_api_ke
 @app.post("/window/move-to-monitor")
 def window_move_to_monitor(payload: WindowMoveToMonitorRequest, _: None = Depends(require_api_key)) -> dict:
     return as_http_error(bridge.move_window_to_monitor, payload)
+
+
+@app.post("/window/state")
+def window_state(payload: WindowStateRequest, _: None = Depends(require_api_key)) -> dict:
+    return as_http_error(bridge.set_window_state, payload)
+
+
+@app.post("/window/minimize")
+def window_minimize(payload: WindowSelector, _: None = Depends(require_api_key)) -> dict:
+    return as_http_error(bridge.set_window_state, WindowStateRequest(selector=payload, state="minimize"))
+
+
+@app.post("/window/maximize")
+def window_maximize(payload: WindowSelector, _: None = Depends(require_api_key)) -> dict:
+    return as_http_error(bridge.set_window_state, WindowStateRequest(selector=payload, state="maximize"))
+
+
+@app.post("/window/restore")
+def window_restore(payload: WindowSelector, _: None = Depends(require_api_key)) -> dict:
+    return as_http_error(bridge.set_window_state, WindowStateRequest(selector=payload, state="restore"))
 
 
 @app.post("/window/close")

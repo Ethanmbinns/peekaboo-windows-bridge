@@ -22,7 +22,7 @@ This project is not the official Peekaboo project. It is a Windows-native bridge
 - keyboard typing, key presses, and hotkeys
 - safer multi-character typing that prefers clipboard paste for things like URLs
 - screenshot-first action batching with a ready-to-forward `computer_call_output` payload when you want it
-- visible window discovery plus focus, move, resize, and set-bounds
+- visible window discovery plus focus, move, resize, set-bounds, and minimize/maximize/restore state control
 - app listing, launching, and switching
 - FastAPI and MCP backed by the same Windows bridge code
 
@@ -87,6 +87,10 @@ Example MCP config:
 - `POST /window/move-to-monitor`
 - `POST /window/resize`
 - `POST /window/set-bounds`
+- `POST /window/state`
+- `POST /window/minimize`
+- `POST /window/maximize`
+- `POST /window/restore`
 - `POST /app/launch`
 - `POST /app/switch`
 
@@ -147,6 +151,16 @@ Invoke-RestMethod `
 - the screenshot-first `actions` format used by modern computer-use harnesses
 
 In `actions` mode, the bridge runs each action in order and returns the updated screenshot payload after the batch finishes.
+
+The default response is now compact:
+
+- a small per-step `results` list
+- a flattened `capture` summary with `image_path` and `image_url`
+- optional `computer_call_output`
+
+If you want an even smaller response, set:
+
+- `include_step_results: false`
 
 Supported action types in `actions` mode:
 

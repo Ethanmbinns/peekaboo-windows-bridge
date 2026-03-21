@@ -24,6 +24,7 @@ from windows_bridge.models import (
     WindowMoveToMonitorRequest,
     WindowMoveRequest,
     WindowResizeRequest,
+    WindowStateRequest,
 )
 
 
@@ -278,6 +279,8 @@ def run_actions(
     title_contains: str | None = None,
     max_depth: int = 4,
     include_screenshot_base64: bool = True,
+    compact: bool = True,
+    include_step_results: bool = True,
 ) -> dict:
     """Run screenshot-first computer-use actions and return the post-action capture payload."""
     return bridge.run_computer_actions(
@@ -292,6 +295,8 @@ def run_actions(
             title_contains=title_contains,
             max_depth=max_depth,
             include_screenshot_base64=include_screenshot_base64,
+            compact=compact,
+            include_step_results=include_step_results,
         )
     )
 
@@ -308,6 +313,8 @@ def openai_computer_actions(
     title_contains: str | None = None,
     max_depth: int = 4,
     include_screenshot_base64: bool = True,
+    compact: bool = True,
+    include_step_results: bool = True,
 ) -> dict:
     """Backward-compatible alias for run_actions(...)."""
     return run_actions(
@@ -321,6 +328,8 @@ def openai_computer_actions(
         title_contains=title_contains,
         max_depth=max_depth,
         include_screenshot_base64=include_screenshot_base64,
+        compact=compact,
+        include_step_results=include_step_results,
     )
 
 
@@ -396,6 +405,32 @@ def window_move_to_monitor(
             use_work_area=use_work_area,
         )
     )
+
+
+@mcp.tool()
+def window_state(state: str, hwnd: int | None = None, title_contains: str | None = None, pid: int | None = None) -> dict:
+    """Set a window state to minimize, maximize, or restore."""
+    return bridge.set_window_state(
+        WindowStateRequest(selector={"hwnd": hwnd, "title_contains": title_contains, "pid": pid}, state=state)
+    )
+
+
+@mcp.tool()
+def window_minimize(hwnd: int | None = None, title_contains: str | None = None, pid: int | None = None) -> dict:
+    """Minimize a window."""
+    return window_state(state="minimize", hwnd=hwnd, title_contains=title_contains, pid=pid)
+
+
+@mcp.tool()
+def window_maximize(hwnd: int | None = None, title_contains: str | None = None, pid: int | None = None) -> dict:
+    """Maximize a window."""
+    return window_state(state="maximize", hwnd=hwnd, title_contains=title_contains, pid=pid)
+
+
+@mcp.tool()
+def window_restore(hwnd: int | None = None, title_contains: str | None = None, pid: int | None = None) -> dict:
+    """Restore a window."""
+    return window_state(state="restore", hwnd=hwnd, title_contains=title_contains, pid=pid)
 
 
 @mcp.tool()

@@ -330,6 +330,16 @@ If you want fewer round-trips, `run_steps(...)` can now batch mixed actions such
 - `drag`
 - `screenshot`
 
+By default, `run_actions(...)` now returns a compact response:
+
+- small per-step results
+- a flattened `capture` object
+- `image_url` for the saved screenshot under `/captures/...`
+
+If you want the smallest possible response, set:
+
+- `include_step_results=false`
+
 For multi-monitor workflows:
 
 1. call `list_screens`
@@ -445,6 +455,8 @@ Notes:
 - `capture_output` can be `screenshot`, `see`, or `none`
 - `call_id` is optional, but if you include it the bridge returns a ready-made `computer_call_output` object
 - if you send `steps` instead of `actions`, the bridge still supports the older scripted sequence format
+- `compact` defaults to `true` for `actions`
+- `include_step_results` defaults to `true`
 
 Screenshot-first example:
 
@@ -508,6 +520,7 @@ Use window tools instead of coordinate hacks whenever possible.
 These are especially useful for:
 
 - bringing a window to the foreground
+- minimizing, maximizing, or restoring the window
 - checking which monitor currently contains a window
 - moving a window to a specific monitor
 - moving a window fully onscreen
