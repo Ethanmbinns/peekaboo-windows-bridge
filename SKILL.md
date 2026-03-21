@@ -1,279 +1,893 @@
 ---
 name: peekaboo-windows-bridge
-description: Use when an AI agent needs to control a local Windows PC through Peekaboo-Style Windows Bridge. Covers screenshot-first workflows, snapshot-relative clicks, compact batched actions, window state control, multi-monitor use, and safe fallback behavior.
+description: Use when an AI agent needs to control a local Windows PC through Peekaboo-Style Windows Bridge v2. Covers the session-based screenshot-first workflow, the six public commands, exact argument shapes, examples for every command, browser and CMS workflows, multi-monitor guidance, file and clipboard operations, failure recovery, and anti-patterns.
 ---
 
-# Peekaboo-Style Windows Bridge
+# Peekaboo-Style Windows Bridge v2
 
-Use this skill when you are controlling a Windows desktop through the local bridge in this repo.
+Use this skill when you are operating a Windows machine through the local bridge in this repo.
 
-Default assumption:
+The bridge is MCP-first, but the HTTP API mirrors the same six commands:
+
+- `observe`
+- `act`
+- `window`
+- `app`
+- `clipboard`
+- `file`
+
+## If You Only Remember 5 Rules
+
+1. Start with `observe`.
+2. Use the returned `session_id` for all later `act` calls.
+3. Treat `x/y` inside `act` as observation-local by default.
+4. Keep action batches short, then re-observe.
+5. Use `window`, `app`, `clipboard`, and `file` instead of UI hacks when the task is really about system control.
+
+## Mental Model
+
+Think of the bridge like this:
+
+- `observe` gives the model eyes and creates session context
+- `act` uses the latest observation in that session unless you explicitly override it
+- `window` handles window state and placement
+- `app` handles process and application lifecycle
+- `clipboard` handles text clipboard state
+- `file` handles normal user-level file operations
+
+The old bug class was:
+
+- model sees a cropped window screenshot
+- model clicks with coordinates treated as full-desktop coordinates
+- click lands in the wrong place
+
+v2 fixes that by making session observation coordinates the default.
+
+## Default Assumptions
 
 - the bridge is running locally on `http://127.0.0.1:8000`
-- screenshots default to a tight crop of the active window
-- `POST /actions/run` is the preferred control surface
+- screenshots default to the active window unless you choose another scope
+- MCP is the primary interface
+- HTTP mirrors the MCP tools
+- OCR is not installed in this v2 build, so `include_ocr=true` returns an unavailable placeholder
 
-## Core Rules
+## Public Tools
 
-1. Use a screenshot-first loop.
-2. Treat cropped screenshot coordinates as screenshot-local, not desktop-global.
-3. Pass `snapshot_id` with any `x/y` derived from a screenshot.
-4. Prefer one short action batch, then re-observe.
-5. Prefer semantic window control over coordinate hacks.
+### `health()`
 
-If you ignore rule 3, you can misclick badly.
+Use this to confirm the bridge is alive and to inspect available screens.
 
-## Best Default Workflow
+MCP:
 
-1. Capture the current view with `POST /actions/run` using `[{ "type": "screenshot" }]`.
-2. Read the returned screenshot.
-3. Decide on one or a few small actions.
-4. Send them back through `POST /actions/run`.
-5. Use the returned post-action capture to verify the result.
-6. Repeat.
+```python
+health()
+```
 
-This is the stable pattern for browsers, CMS tools, desktop apps, and mixed UIA plus coordinate control.
+HTTP:
 
-## Why `snapshot_id` Matters
+```http
+GET /health
+```
 
-The bridge usually returns a cropped active-window screenshot, not a full desktop screenshot.
+What it returns:
+
+- overall status
+- screen size
+- failsafe state
+- public v2 surfaces
+- available monitor metadata
+
+## `observe`
+
+### Signature
+
+MCP:
+
+```python
+observe(
+    session_id: str | None = None,
+    scope: str = "active_window",
+    hwnd: int | None = None,
+    title_contains: str | None = None,
+    pid: int | None = None,
+    monitor: int = 1,
+    include_tree: bool = False,
+    include_ocr: bool = False,
+    image_format: str = "png",
+    image_quality: int = 85,
+)
+```
+
+HTTP:
+
+```json
+{
+  "session_id": "optional-existing-session",
+  "scope": "active_window",
+  "window_selector": {
+    "hwnd": 123,
+    "title_contains": "Chrome",
+    "pid": 456
+  },
+  "monitor": 1,
+  "include_tree": false,
+  "include_ocr": false,
+  "image_format": "png",
+  "image_quality": 85
+}
+```
+
+### Scope values
+
+- `active_window`
+- `window`
+- `monitor`
+- `desktop`
+
+### When to use `include_tree`
+
+Set `include_tree=true` when you want later `act` calls to target UI elements by:
+
+- `element_id`
+- `automation_id`
+- `name`
+- `class_name`
+- `control_type`
+
+If you only need visual clicks, keep it off to save context.
+
+### Example: observe the active window
+
+```python
+observe()
+```
+
+### Example: observe a specific window by title
+
+```python
+observe(scope="window", title_contains="WordPress", include_tree=True)
+```
+
+### Example: observe a specific monitor
+
+```python
+observe(scope="monitor", monitor=2)
+```
+
+### Example: observe the full desktop
+
+```python
+observe(scope="desktop")
+```
+
+### What `observe` returns
+
+- `session_id`
+- `observation_id`
+- `result.target`
+- `capture`
+
+Important `capture` fields:
+
+- `kind`
+- `mode`
+- `image_path`
+- `image_url`
+- `bounds`
+- `window`
+- `monitor`
+- `tree` when requested
+- `ocr` when requested
+
+## `act`
+
+### Signature
+
+MCP:
+
+```python
+act(
+    session_id: str,
+    actions: list[dict],
+    observation_id: str | None = None,
+    capture_after: bool = True,
+    include_step_results: bool = True,
+    compact: bool = True,
+    coordinate_space: str = "observation",
+)
+```
+
+HTTP:
+
+```json
+{
+  "session_id": "session_abc123",
+  "observation_id": "optional-older-observation",
+  "actions": [],
+  "capture_after": true,
+  "include_step_results": true,
+  "compact": true,
+  "coordinate_space": "observation"
+}
+```
+
+### Coordinate behavior
+
+Default:
+
+- `coordinate_space="observation"`
 
 That means:
 
-- plain `x/y` without `snapshot_id` are treated as desktop coordinates
-- `x/y` with `snapshot_id` are treated as coordinates relative to the screenshot the model saw
+- `x/y` are relative to the last observation image in the session
 
-Always send `snapshot_id` when clicking based on screenshot pixels.
+Only use:
 
-Example:
+- `coordinate_space="screen"`
 
-```json
-{
-  "snapshot_id": "snap_abc123def456",
-  "actions": [
-    { "type": "click", "x": 240, "y": 180, "button": "left" }
-  ]
-}
-```
+when you intentionally want raw desktop coordinates.
 
-## Preferred Endpoint
-
-Use:
-
-- `POST /actions/run`
-
-This endpoint supports two payload styles:
-
-- `actions`: preferred modern screenshot-first control flow
-- `steps`: older scripted format
-
-Prefer `actions` unless you specifically need the old format.
-
-## `actions/run` Request Shape
-
-```json
-{
-  "snapshot_id": "snap_abc123def456",
-  "call_id": "call_001",
-  "actions": [
-    { "type": "click", "x": 240, "y": 180, "button": "left" },
-    { "type": "wait", "seconds": 1.0 }
-  ],
-  "capture_output": "screenshot",
-  "screenshot_mode": "active_window",
-  "include_screenshot_base64": false,
-  "compact": true,
-  "include_step_results": true
-}
-```
-
-## Supported `actions`
+### Supported action types
 
 - `screenshot`
 - `click`
 - `double_click`
+- `right_click`
 - `move`
 - `drag`
 - `scroll`
-- `keypress`
 - `type`
+- `press`
+- `hotkey`
+- `keypress`
 - `wait`
 
-Use small batches. Do not send long blind scripts.
+### Action examples
 
-## Response Shape
+#### `screenshot`
 
-By default, `actions/run` returns a compact response:
+Use when you want a fresh capture through `act`.
 
-- `snapshot_id`
-- `capture`
-- `results`
-- optional `computer_call_output`
-
-Important fields in `capture`:
-
-- `image_url`
-- `image_path`
-- `bounds`
-- `window`
-- `mode`
-
-If you want a smaller response:
-
-- set `include_step_results` to `false`
-
-## Screenshot-First Examples
-
-### Get the current active-window screenshot
-
-```json
-{
-  "actions": [
-    { "type": "screenshot" }
-  ],
-  "capture_output": "screenshot",
-  "screenshot_mode": "active_window",
-  "compact": true,
-  "include_step_results": false
-}
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "screenshot"}],
+    include_step_results=False,
+)
 ```
 
-### Click based on the screenshot you just saw
+#### `click`
 
-```json
-{
-  "snapshot_id": "snap_abc123def456",
-  "actions": [
-    { "type": "click", "x": 240, "y": 180, "button": "left" }
-  ],
-  "capture_output": "screenshot",
-  "screenshot_mode": "active_window"
-}
+Observation-local click:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "click", "x": 240, "y": 180}],
+)
 ```
 
-### Click, wait, verify
+Element-based click:
 
-```json
-{
-  "snapshot_id": "snap_abc123def456",
-  "actions": [
-    { "type": "click", "x": 240, "y": 180, "button": "left" },
-    { "type": "wait", "seconds": 1.0 }
-  ],
-  "capture_output": "screenshot",
-  "screenshot_mode": "active_window"
-}
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "click", "element_id": "0/3/2"}],
+)
 ```
 
-## Typing Guidance
+#### `double_click`
 
-Use `type` for text input.
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "double_click", "x": 320, "y": 220}],
+)
+```
 
-Important behavior:
+#### `right_click`
 
-- the bridge now prefers clipboard paste for multi-character strings when safe
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "right_click", "x": 400, "y": 300}],
+)
+```
+
+#### `move`
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "move", "x": 500, "y": 280}],
+    capture_after=False,
+)
+```
+
+#### `drag`
+
+```python
+act(
+    session_id=session_id,
+    actions=[{
+        "type": "drag",
+        "x": 220,
+        "y": 320,
+        "end_x": 520,
+        "end_y": 320,
+        "duration": 0.6
+    }],
+)
+```
+
+#### `scroll`
+
+Vertical scroll:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "scroll", "x": 700, "y": 500, "scroll_y": -600}],
+)
+```
+
+Horizontal scroll:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "scroll", "x": 700, "y": 500, "scroll_x": 400}],
+)
+```
+
+#### `type`
+
+Simple focused typing:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "type", "text": "hello world"}],
+)
+```
+
+Click and type:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{
+        "type": "type",
+        "x": 300,
+        "y": 52,
+        "text": "https://example.com",
+        "clear_first": True
+    }],
+)
+```
+
+Important typing behavior:
+
+- multi-character strings prefer clipboard paste when safe
 - this is better for URLs, prompts, and longer text
-- if clipboard use is not safe, it falls back to slower keystrokes
+- if clipboard overwrite would be unsafe, the bridge falls back to slower keystrokes
 
-For URL bars or search boxes, `type` is preferred over many `keypress` calls.
+#### `press`
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "press", "key": "enter"}],
+)
+```
+
+Multiple presses:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "press", "key": "tab", "presses": 3}],
+)
+```
+
+#### `hotkey`
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "hotkey", "keys": ["ctrl", "l"]}],
+)
+```
+
+#### `keypress`
+
+Single key:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "keypress", "keys": ["enter"]}],
+)
+```
+
+Chord:
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "keypress", "keys": ["ctrl", "a"]}],
+)
+```
+
+#### `wait`
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "wait", "seconds": 1.5}],
+)
+```
+
+### Recommended `act` patterns
+
+#### Short click-then-verify
+
+```python
+act(
+    session_id=session_id,
+    actions=[
+        {"type": "click", "x": 240, "y": 180},
+        {"type": "wait", "seconds": 1.0},
+    ],
+)
+```
+
+#### Smallest possible response
+
+```python
+act(
+    session_id=session_id,
+    actions=[{"type": "screenshot"}],
+    include_step_results=False,
+)
+```
+
+#### Explicit desktop coordinates
+
+```python
+act(
+    session_id=session_id,
+    coordinate_space="screen",
+    actions=[{"type": "click", "x": 2560, "y": 400}],
+)
+```
+
+## `window`
+
+### Signature
+
+MCP:
+
+```python
+window(
+    command: str,
+    hwnd: int | None = None,
+    title_contains: str | None = None,
+    pid: int | None = None,
+    left: int | None = None,
+    top: int | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    monitor: int | None = None,
+    position: str = "center",
+    use_work_area: bool = True,
+)
+```
+
+### Commands and examples
+
+#### `list`
+
+```python
+window(command="list")
+```
+
+#### `get_active`
+
+```python
+window(command="get_active")
+```
+
+#### `focus`
+
+```python
+window(command="focus", title_contains="Chrome")
+```
+
+#### `minimize`
+
+```python
+window(command="minimize", title_contains="Notepad")
+```
+
+#### `maximize`
+
+```python
+window(command="maximize", title_contains="Notepad")
+```
+
+#### `restore`
+
+```python
+window(command="restore", title_contains="Notepad")
+```
+
+#### `move`
+
+```python
+window(command="move", title_contains="Chrome", left=100, top=80)
+```
+
+#### `resize`
+
+```python
+window(command="resize", title_contains="Chrome", width=1280, height=900)
+```
+
+#### `set_bounds`
+
+```python
+window(
+    command="set_bounds",
+    title_contains="Chrome",
+    left=40,
+    top=40,
+    width=1400,
+    height=1000,
+)
+```
+
+#### `move_to_monitor`
+
+```python
+window(
+    command="move_to_monitor",
+    title_contains="Chrome",
+    monitor=2,
+    position="center",
+    use_work_area=True,
+)
+```
+
+#### `get_monitor`
+
+```python
+window(command="get_monitor", title_contains="Chrome")
+```
+
+### When to use `window`
+
+Use `window` instead of UI clicking when the task is really:
+
+- bring this app to the front
+- minimize, maximize, or restore it
+- move it to another monitor
+- standardize its position or size before acting
+
+## `app`
+
+### Signature
+
+MCP:
+
+```python
+app(
+    command: str,
+    pid: int | None = None,
+    exe: str | None = None,
+    title_contains: str | None = None,
+    launch_command: str | None = None,
+    cwd: str | None = None,
+)
+```
+
+### Commands and examples
+
+#### `list`
+
+```python
+app(command="list")
+```
+
+#### `launch`
+
+```python
+app(command="launch", launch_command="notepad")
+```
+
+Launch with a working directory:
+
+```python
+app(command="launch", launch_command="code .", cwd="C:\\Users\\ethan\\Desktop")
+```
+
+#### `switch`
+
+```python
+app(command="switch", title_contains="Chrome")
+```
+
+#### `close`
+
+```python
+app(command="close", title_contains="Notepad")
+```
+
+#### `kill`
+
+```python
+app(command="kill", exe="notepad.exe")
+```
+
+## `clipboard`
+
+### Signature
+
+MCP:
+
+```python
+clipboard(command: str, text: str | None = None)
+```
+
+### Commands and examples
+
+#### `get`
+
+```python
+clipboard(command="get")
+```
+
+#### `set`
+
+```python
+clipboard(command="set", text="hello from the bridge")
+```
+
+#### `clear`
+
+```python
+clipboard(command="clear")
+```
+
+### When to use `clipboard`
+
+Use `clipboard` when:
+
+- you want to inspect current text clipboard state
+- you want to stage text for another app
+- you want deterministic copy/paste workflows
+
+## `file`
+
+### Signature
+
+MCP:
+
+```python
+file(
+    command: str,
+    path: str | None = None,
+    destination: str | None = None,
+    text: str | None = None,
+    recursive: bool = False,
+)
+```
+
+### Commands and examples
+
+#### `list`
+
+```python
+file(command="list", path="C:\\Users\\ethan\\Desktop")
+```
+
+#### `read_text`
+
+```python
+file(command="read_text", path="C:\\Users\\ethan\\Desktop\\notes.txt")
+```
+
+#### `write_text`
+
+```python
+file(
+    command="write_text",
+    path="C:\\Users\\ethan\\Desktop\\notes.txt",
+    text="hello world",
+)
+```
+
+#### `append_text`
+
+```python
+file(
+    command="append_text",
+    path="C:\\Users\\ethan\\Desktop\\notes.txt",
+    text="\nmore text",
+)
+```
+
+#### `exists`
+
+```python
+file(command="exists", path="C:\\Users\\ethan\\Desktop\\notes.txt")
+```
+
+#### `mkdir`
+
+```python
+file(command="mkdir", path="C:\\Users\\ethan\\Desktop\\bridge-output")
+```
+
+#### `delete`
+
+```python
+file(command="delete", path="C:\\Users\\ethan\\Desktop\\old-file.txt")
+```
+
+#### `move`
+
+```python
+file(
+    command="move",
+    path="C:\\Users\\ethan\\Desktop\\old.txt",
+    destination="C:\\Users\\ethan\\Desktop\\archive\\old.txt",
+)
+```
+
+#### `copy`
+
+```python
+file(
+    command="copy",
+    path="C:\\Users\\ethan\\Desktop\\notes.txt",
+    destination="C:\\Users\\ethan\\Desktop\\backup\\notes.txt",
+)
+```
+
+#### `open`
+
+```python
+file(command="open", path="C:\\Users\\ethan\\Desktop\\notes.txt")
+```
+
+## Browser Workflow
+
+Use this for websites and web apps.
+
+1. `window(command="focus", title_contains="Chrome")`
+2. `observe(scope="active_window")`
+3. `act(... click/type/wait ...)`
+4. verify with returned `capture`
 
 Example:
 
-```json
-{
-  "snapshot_id": "snap_abc123def456",
-  "actions": [
-    { "type": "click", "x": 300, "y": 52, "button": "left" },
-    { "type": "type", "text": "https://example.com", "clear_first": true }
-  ],
-  "capture_output": "screenshot"
-}
+```python
+obs = observe(scope="active_window")
+act(
+    session_id=obs["session_id"],
+    actions=[
+        {"type": "type", "x": 300, "y": 52, "text": "https://example.com", "clear_first": True},
+        {"type": "press", "key": "enter"},
+        {"type": "wait", "seconds": 2.0},
+    ],
+)
 ```
 
-## Window Control
+## WordPress / CMS Workflow
 
-Prefer window APIs when the problem is really about window state or placement.
+Recommended pattern:
 
-Useful routes:
+1. focus browser window
+2. `observe(scope="active_window", include_tree=False)`
+3. click one control
+4. wait briefly
+5. inspect the returned post-action capture
+6. repeat
 
-- `POST /window/focus`
-- `POST /window/get-monitor`
-- `POST /window/move`
-- `POST /window/resize`
-- `POST /window/set-bounds`
-- `POST /window/move-to-monitor`
-- `POST /window/state`
-- `POST /window/minimize`
-- `POST /window/maximize`
-- `POST /window/restore`
+Do not queue long blind click chains.
 
-Use these instead of trying to click window chrome whenever possible.
+If the editor surface is complicated:
 
-## Multi-Monitor Rules
+- use `include_tree=True` and target stable elements
+- otherwise stay visual and keep steps tiny
 
-- monitor `0` means the combined virtual desktop
-- monitor `1+` are physical monitors
-- `screenshot(mode="monitor", monitor=N)` captures a specific monitor
-- `screenshot_region(...)` uses absolute desktop coordinates
-- windows can be moved between monitors semantically
+## Multi-Monitor Workflow
 
-If you are working from a window crop, keep using `snapshot_id` even on multi-monitor systems.
+Key rules:
 
-## When To Use `see`
+- monitor `0` in health data means the combined virtual desktop
+- physical monitors start at `1`
+- `observe(scope="monitor", monitor=N)` observes a specific display
+- `window(command="move_to_monitor", ...)` repositions apps semantically
 
-Use `POST /see` when you need:
+Example:
 
-- a screenshot plus a UI Automation tree
-- semantic element inspection
-- `element_id`-based interaction
+```python
+window(command="move_to_monitor", title_contains="Chrome", monitor=2, position="center")
+obs = observe(scope="monitor", monitor=2)
+```
 
-Use `actions/run` with screenshot capture when you mainly need visual control and verification.
+## File + Clipboard Workflow
 
-## Selection Priority
+Useful for cross-app automation.
 
-Prefer targets in this order:
+Example:
 
-1. `snapshot_id + element_id`
-2. `snapshot_id + automation_id`
-3. `snapshot_id + name`
-4. `snapshot_id + x/y`
-5. desktop `x/y` only as a fallback
+```python
+file(command="write_text", path="C:\\Users\\ethan\\Desktop\\payload.txt", text="hello")
+clipboard(command="set", text="hello from clipboard")
+obs = observe(scope="active_window")
+act(session_id=obs["session_id"], actions=[{"type": "hotkey", "keys": ["ctrl", "v"]}])
+```
+
+## Window-State Workflow
+
+Example:
+
+```python
+window(command="focus", title_contains="Chrome")
+window(command="maximize", title_contains="Chrome")
+obs = observe(scope="active_window")
+```
 
 ## Failure Recovery
 
-If a click misses:
+### If a click misses
 
-1. get a fresh screenshot
-2. confirm the window did not move or resize
-3. verify you used the latest `snapshot_id`
+1. get a fresh `observe`
+2. make sure you are still using the same `session_id`
+3. verify the app window did not move or resize
 4. retry with a smaller action batch
 
-If text is mangled:
+### If text is mangled
 
 1. refocus the input
-2. use `type` rather than repeated `keypress`
-3. prefer `clear_first`
-4. verify with a new screenshot
+2. prefer `type` over repeated `keypress`
+3. use `clear_first` for URL bars and search boxes
+4. verify with a fresh capture
 
-If the wrong monitor or window is active:
+### If a window is wrong or missing
 
-1. use window routes first
-2. then capture a new screenshot
-3. only then resume clicking
+1. use `window(command="list")` or `app(command="list")`
+2. use `window(command="focus", ...)` or `app(command="switch", ...)`
+3. then re-run `observe`
 
-## Safety
+### If an element selector fails
 
-- never run long blind action chains
-- use one risky action at a time
-- re-observe after deletes, closes, form submits, or navigation
-- prefer compact responses to keep context small
+1. re-run `observe(include_tree=True)`
+2. verify the element still exists in the current UI
+3. if the app has weak UI Automation support, fall back to observation-local `x/y`
 
-## Minimal Mental Model
+## Anti-Patterns
 
-Think of the bridge like this:
+Do not do these:
 
-- screenshot gives the model eyes
-- `snapshot_id` keeps screenshot coordinates honest
-- `actions/run` is the main action loop
-- window APIs handle layout and state
-- every meaningful action should be followed by a new observation
+- long blind action chains
+- desktop `x/y` when observation-local coordinates would work
+- repeated raw keypresses for URLs or long text
+- clicking window chrome for minimize/maximize/restore when `window` can do it directly
+- using stale `observation_id` after a major layout change when precision matters
+
+## Decision Rules
+
+Use:
+
+- `observe` when you need eyes
+- `act` when you need in-app interaction
+- `window` when the issue is state, focus, placement, or monitor
+- `app` when the issue is launch/switch/close/kill
+- `clipboard` when the issue is text transfer
+- `file` when the issue is local files
+
+That is the shortest reliable path through this bridge.

@@ -6,9 +6,9 @@ If you want another AI system to use this bridge well, copy that file into whate
 
 Why this changed:
 
-- the bridge now works best with a screenshot-first loop
-- `snapshot_id` is critical for correct clicks on cropped window screenshots
-- `actions/run` is the main control surface
+- the bridge now works best with a session-based screenshot-first loop
+- `session_id` and observation-local coordinates are now the default safety model
+- `observe` and `act` are the main control surfaces
 - agents need concise operational rules more than a long prose guide
 
 Start with [SKILL.md](/Users/ethan/Desktop/desktop-use/SKILL.md) and treat it as the single source of truth.

@@ -20,8 +20,16 @@ def timestamp_slug(prefix: str, ext: str) -> str:
     return f"{prefix}_{stamp}.{ext}"
 
 
-def snapshot_id() -> str:
-    return f"snap_{uuid.uuid4().hex[:12]}"
+def prefixed_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def session_id() -> str:
+    return prefixed_id("session")
+
+
+def observation_id() -> str:
+    return prefixed_id("obs")
 
 
 def safe_call(func: Callable[[], T], default: T) -> T:

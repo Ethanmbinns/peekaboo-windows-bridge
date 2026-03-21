@@ -1,1 +1,1 @@
-"""Windows desktop automation bridge inspired by Peekaboo's tool shape."""
+"""Agent-first Windows desktop automation bridge v2."""
