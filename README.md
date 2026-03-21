@@ -1,0 +1,176 @@
+# Peekaboo-Style Windows Bridge
+
+Peekaboo-Style Windows Bridge is an unofficial local Windows desktop automation bridge inspired by Peekaboo's tool shape.
+
+It exposes:
+
+- a local FastAPI server for screenshots, UI snapshots, window/app control, and input automation
+- a stdio MCP server for AI tools such as `see`, `click`, `type_text`, `window_focus`, and `app_launch`
+- low-level mouse and keyboard fallbacks for apps that do not expose rich UI Automation data
+
+This project is not the official Peekaboo project. It is a Windows-native bridge designed around the same local, agent-friendly workflow.
+
+## Features
+
+- `see` captures a screenshot plus a Windows UI Automation tree for the active window or a selected window
+- element-targeted actions via `snapshot_id` + `element_id`
+- screenshots and short screen recordings
+- mouse move, click, scroll, drag, and drop
+- keyboard typing, key presses, and hotkeys
+- visible window discovery plus focus, move, resize, and set-bounds
+- app listing, launching, and switching
+- FastAPI and MCP backed by the same Windows bridge code
+
+## Install
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+## Run The HTTP API
+
+```powershell
+python .\desktop_control_api.py
+```
+
+Default address:
+
+`http://127.0.0.1:8000`
+
+## Run The MCP Server
+
+```powershell
+python .\windows_bridge_mcp.py
+```
+
+Example MCP config:
+
+```json
+{
+  "mcpServers": {
+    "windows-bridge": {
+      "command": "python",
+      "args": ["C:\\Users\\ethan\\Desktop\\desktop-use\\windows_bridge_mcp.py"]
+    }
+  }
+}
+```
+
+## Main HTTP Routes
+
+- `GET /health`
+- `GET /list/screens`
+- `GET /list/windows`
+- `GET /list/apps`
+- `POST /see`
+- `GET /snapshots/{snapshot_id}`
+- `POST /click`
+- `POST /screen/screenshot-region`
+- `POST /screen/record-region`
+- `POST /type`
+- `POST /press`
+- `POST /hotkey`
+- `POST /drag`
+- `POST /scroll`
+- `POST /window/focus`
+- `POST /window/get-monitor`
+- `POST /window/move`
+- `POST /window/move-to-monitor`
+- `POST /window/resize`
+- `POST /window/set-bounds`
+- `POST /app/launch`
+- `POST /app/switch`
+
+By default the local HTTP API does not require a key.
+
+If you want to enable one manually:
+
+```powershell
+$env:DESKTOP_API_KEY = "change-me"
+python .\desktop_control_api.py
+```
+
+When `DESKTOP_API_KEY` is set, send:
+
+`X-API-Key: <your key>`
+
+## `see` Example
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/see `
+  -ContentType "application/json" `
+  -Body '{"mode":"active_window","max_depth":4}'
+```
+
+## Multi-Monitor Notes
+
+`GET /list/screens` now returns richer metadata for each monitor, including:
+
+- `is_primary`
+- `work_area`
+- `dpi_x` and `dpi_y`
+- `scale_x` and `scale_y`
+- `orientation`
+
+Monitor `0` is the combined virtual desktop. Physical monitors start at `1`.
+
+## Region Screenshot Example
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/screen/screenshot-region `
+  -ContentType "application/json" `
+  -Body '{"left":2560,"top":0,"width":800,"height":600,"format":"png"}'
+```
+
+## Move A Window To Another Monitor
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/window/move-to-monitor `
+  -ContentType "application/json" `
+  -Body '{
+    "selector": { "title_contains": "Notepad" },
+    "monitor": 2,
+    "position": "center",
+    "use_work_area": true
+  }'
+```
+
+## Snapshot-Based Click Example
+
+```powershell
+$snapshot = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/see `
+  -ContentType "application/json" `
+  -Body '{"mode":"active_window","max_depth":4}'
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/click `
+  -ContentType "application/json" `
+  -Body (@{
+    target = @{
+      snapshot_id = $snapshot.snapshot_id
+      element_id = "0/3/2"
+    }
+    button = "left"
+  } | ConvertTo-Json)
+```
+
+## Notes
+
+- The bridge is designed for local use on Windows.
+- Keep it bound to `127.0.0.1`.
+- You can turn on HTTP auth by setting `DESKTOP_API_KEY`, but it is off by default to match Peekaboo's local behavior.
+- Multi-monitor setups are supported for monitor capture, region capture, and window placement.
+- UI Automation coverage varies by app. Electron, Win32, WPF, browsers, and Office apps behave differently.
+- For apps with weak UIA support, use screenshots plus coordinate fallback.
+- PyAutoGUI failsafe is enabled by default.

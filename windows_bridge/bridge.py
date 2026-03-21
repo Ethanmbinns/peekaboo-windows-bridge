@@ -1,0 +1,488 @@
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any
+
+import cv2
+import mss
+import numpy as np
+import pyautogui
+
+from windows_bridge.config import FAILSAFE_ENABLED, JPEG_QUALITY, SNAPSHOT_MAX_DEPTH, SNAPSHOTS_DIR, VIDEOS_DIR
+from windows_bridge.models import (
+    AppLaunchRequest,
+    ClickRequest,
+    DragRequest,
+    ElementQuery,
+    HotkeyRequest,
+    MoveRequest,
+    PressRequest,
+    RegionRecordRequest,
+    RegionScreenshotRequest,
+    RecordVideoRequest,
+    RunRequest,
+    ScrollRequest,
+    ScreenshotRequest,
+    SeeRequest,
+    TypeRequest,
+    WaitRequest,
+    WindowBoundsRequest,
+    WindowMoveToMonitorRequest,
+    WindowMoveRequest,
+    WindowResizeRequest,
+)
+from windows_bridge.storage import SnapshotStore
+from windows_bridge.uia import find_in_tree, snapshot_from_hwnd
+from windows_bridge.utils import short_sleep, snapshot_id, timestamp_slug, utc_now_iso, write_json
+from windows_bridge.windows import (
+    close_window,
+    focus_window,
+    get_foreground_window,
+    get_monitor,
+    get_window_monitor,
+    launch_app,
+    list_apps,
+    list_monitors,
+    list_windows,
+    monitor_to_dict,
+    move_window_to_monitor,
+    resolve_window,
+    set_window_bounds,
+    switch_to_app,
+)
+
+
+pyautogui.FAILSAFE = FAILSAFE_ENABLED
+pyautogui.PAUSE = 0
+
+
+class WindowsBridge:
+    def __init__(self) -> None:
+        self.snapshots = SnapshotStore()
+
+    def health(self) -> dict[str, Any]:
+        width, height = pyautogui.size()
+        return {
+            "status": "ok",
+            "screen_size": {"width": width, "height": height},
+            "failsafe": pyautogui.FAILSAFE,
+        }
+
+    def list_screens(self) -> list[dict[str, int]]:
+        return list_monitors()
+
+    def list_windows(self) -> list[dict[str, Any]]:
+        return list_windows()
+
+    def list_apps(self) -> list[dict[str, Any]]:
+        return list_apps()
+
+    def get_snapshot(self, snapshot_id_value: str) -> dict[str, Any]:
+        snapshot = self.snapshots.get(snapshot_id_value)
+        if snapshot is None:
+            raise RuntimeError(f"Snapshot '{snapshot_id_value}' was not found.")
+        return snapshot
+
+    def _monitor_spec(self, monitor_index: int) -> dict[str, int]:
+        with mss.mss() as sct:
+            monitors = sct.monitors
+            if monitor_index < 0 or monitor_index >= len(monitors):
+                raise RuntimeError(f"Monitor index must be between 0 and {len(monitors) - 1}.")
+            return monitors[monitor_index]
+
+    def _capture_rect(self, rect: dict[str, int], image_format: str) -> bytes:
+        with mss.mss() as sct:
+            shot = sct.grab(rect)
+            frame = np.array(shot)[:, :, :3]
+            success, encoded = cv2.imencode(
+                ".jpg" if image_format == "jpeg" else ".png",
+                frame,
+                [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY] if image_format == "jpeg" else [],
+            )
+            if not success:
+                raise RuntimeError("Failed to encode capture.")
+            return encoded.tobytes()
+
+    def _save_capture(self, image_bytes: bytes, filename: str) -> Path:
+        path = SNAPSHOTS_DIR / filename
+        path.write_bytes(image_bytes)
+        return path
+
+    def screenshot(self, payload: ScreenshotRequest) -> dict[str, Any]:
+        monitor = self._monitor_spec(payload.monitor)
+        image_bytes = self._capture_rect(monitor, payload.format)
+        filename = timestamp_slug("screenshot", "jpg" if payload.format == "jpeg" else "png")
+        path = self._save_capture(image_bytes, filename)
+        response: dict[str, Any] = {
+            "ok": True,
+            "filename": filename,
+            "path": str(path),
+            "monitor": payload.monitor,
+            "monitor_bounds": get_monitor(payload.monitor)["bounds"],
+            "format": payload.format,
+        }
+        if payload.return_base64:
+            response["base64"] = base64.b64encode(image_bytes).decode("ascii")
+        return response
+
+    def screenshot_region(self, payload: RegionScreenshotRequest) -> dict[str, Any]:
+        rect = {
+            "left": payload.left,
+            "top": payload.top,
+            "width": payload.width,
+            "height": payload.height,
+        }
+        image_bytes = self._capture_rect(rect, payload.format)
+        filename = timestamp_slug("region", "jpg" if payload.format == "jpeg" else "png")
+        path = self._save_capture(image_bytes, filename)
+        response: dict[str, Any] = {
+            "ok": True,
+            "filename": filename,
+            "path": str(path),
+            "region": {
+                "left": payload.left,
+                "top": payload.top,
+                "width": payload.width,
+                "height": payload.height,
+                "right": payload.left + payload.width,
+                "bottom": payload.top + payload.height,
+            },
+            "format": payload.format,
+        }
+        if payload.return_base64:
+            response["base64"] = base64.b64encode(image_bytes).decode("ascii")
+        return response
+
+    def record_video(self, payload: RecordVideoRequest) -> dict[str, Any]:
+        monitor = self._monitor_spec(payload.monitor)
+        monitor_meta = get_monitor(payload.monitor)
+        filename = timestamp_slug("recording", "mp4")
+        path = VIDEOS_DIR / filename
+        writer = cv2.VideoWriter(
+            str(path),
+            cv2.VideoWriter_fourcc(*"mp4v"),
+            float(payload.fps),
+            (monitor["width"], monitor["height"]),
+        )
+        if not writer.isOpened():
+            raise RuntimeError("Unable to open video writer.")
+        total_frames = max(1, int(payload.duration_seconds * payload.fps))
+        seconds_per_frame = 1.0 / payload.fps
+        try:
+            with mss.mss() as sct:
+                for _ in range(total_frames):
+                    started = cv2.getTickCount()
+                    shot = sct.grab(monitor)
+                    frame = np.array(shot)[:, :, :3]
+                    writer.write(frame)
+                    elapsed = (cv2.getTickCount() - started) / cv2.getTickFrequency()
+                    short_sleep(max(0.0, seconds_per_frame - elapsed))
+        finally:
+            writer.release()
+        return {
+            "ok": True,
+            "filename": filename,
+            "path": str(path),
+            "duration_seconds": payload.duration_seconds,
+            "fps": payload.fps,
+            "monitor": payload.monitor,
+            "monitor_bounds": monitor_meta["bounds"],
+        }
+
+    def record_region(self, payload: RegionRecordRequest) -> dict[str, Any]:
+        rect = {
+            "left": payload.left,
+            "top": payload.top,
+            "width": payload.width,
+            "height": payload.height,
+        }
+        filename = timestamp_slug("region_recording", "mp4")
+        path = VIDEOS_DIR / filename
+        writer = cv2.VideoWriter(
+            str(path),
+            cv2.VideoWriter_fourcc(*"mp4v"),
+            float(payload.fps),
+            (payload.width, payload.height),
+        )
+        if not writer.isOpened():
+            raise RuntimeError("Unable to open video writer.")
+        total_frames = max(1, int(payload.duration_seconds * payload.fps))
+        seconds_per_frame = 1.0 / payload.fps
+        try:
+            with mss.mss() as sct:
+                for _ in range(total_frames):
+                    started = cv2.getTickCount()
+                    shot = sct.grab(rect)
+                    frame = np.array(shot)[:, :, :3]
+                    writer.write(frame)
+                    elapsed = (cv2.getTickCount() - started) / cv2.getTickFrequency()
+                    short_sleep(max(0.0, seconds_per_frame - elapsed))
+        finally:
+            writer.release()
+        return {
+            "ok": True,
+            "filename": filename,
+            "path": str(path),
+            "duration_seconds": payload.duration_seconds,
+            "fps": payload.fps,
+            "region": {
+                "left": payload.left,
+                "top": payload.top,
+                "width": payload.width,
+                "height": payload.height,
+                "right": payload.left + payload.width,
+                "bottom": payload.top + payload.height,
+            },
+        }
+
+    def _capture_window(self, hwnd: int, image_format: str) -> Path:
+        window = resolve_window({"hwnd": hwnd})
+        bounds = window["bounds"]
+        rect = {
+            "left": bounds["left"],
+            "top": bounds["top"],
+            "width": bounds["width"],
+            "height": bounds["height"],
+        }
+        image_bytes = self._capture_rect(rect, image_format)
+        filename = timestamp_slug("window", "jpg" if image_format == "jpeg" else "png")
+        return self._save_capture(image_bytes, filename)
+
+    def see(self, payload: SeeRequest) -> dict[str, Any]:
+        max_depth = min(payload.max_depth, SNAPSHOT_MAX_DEPTH)
+        monitor_bounds = None
+        if payload.mode == "desktop":
+            shot = self.screenshot(ScreenshotRequest(monitor=0, format=payload.image_format))
+            tree = {
+                "element_id": "0",
+                "name": "Desktop",
+                "control_type": "Desktop",
+                "automation_id": "",
+                "class_name": "",
+                "handle": None,
+                "enabled": True,
+                "visible": True,
+                "focused": False,
+                "bounds": shot["monitor_bounds"],
+                "children": [],
+            }
+            target = {"mode": "desktop"}
+        elif payload.mode == "monitor":
+            shot = self.screenshot(ScreenshotRequest(monitor=payload.monitor, format=payload.image_format))
+            tree = {
+                "element_id": "0",
+                "name": f"Monitor {payload.monitor}",
+                "control_type": "Monitor",
+                "automation_id": "",
+                "class_name": "",
+                "handle": None,
+                "enabled": True,
+                "visible": True,
+                "focused": False,
+                "bounds": shot["monitor_bounds"],
+                "children": [],
+            }
+            target = {"mode": "monitor", "monitor": payload.monitor}
+            monitor_bounds = shot["monitor_bounds"]
+        else:
+            if payload.mode == "active_window":
+                window = get_foreground_window()
+            else:
+                window = resolve_window({"hwnd": payload.hwnd, "title_contains": payload.title_contains})
+            shot_path = self._capture_window(window["hwnd"], payload.image_format)
+            tree = snapshot_from_hwnd(int(window["hwnd"]), max_depth=max_depth)
+            shot = {
+                "filename": shot_path.name,
+                "path": str(shot_path),
+                "format": payload.image_format,
+            }
+            target = {"mode": payload.mode, "window": window}
+            monitor_bounds = window["bounds"]
+
+        snap_id = snapshot_id()
+        record: dict[str, Any] = {
+            "snapshot_id": snap_id,
+            "created_at": utc_now_iso(),
+            "target": target,
+            "screenshot": shot,
+            "tree": tree,
+        }
+        if monitor_bounds is not None:
+            record["bounds"] = monitor_bounds
+        if payload.include_screenshot_base64:
+            record["screenshot"]["base64"] = base64.b64encode(Path(shot["path"]).read_bytes()).decode("ascii")
+        self.snapshots.put(snap_id, record)
+        write_json(SNAPSHOTS_DIR / f"{snap_id}.json", record)
+        return record
+
+    def _resolve_node(self, target: ElementQuery | None) -> tuple[dict[str, Any] | None, tuple[int, int] | None]:
+        if target is None:
+            return None, None
+        if target.x is not None and target.y is not None:
+            return None, (target.x, target.y)
+        if target.snapshot_id:
+            snapshot = self.get_snapshot(target.snapshot_id)
+            node = find_in_tree(
+                snapshot["tree"],
+                element_id=target.element_id,
+                automation_id=target.automation_id,
+                name=target.name,
+                class_name=target.class_name,
+                control_type=target.control_type,
+            )
+            if node is None:
+                raise RuntimeError("No matching element was found in the snapshot.")
+            bounds = node["bounds"]
+            return node, (bounds["center_x"], bounds["center_y"])
+        if target.hwnd:
+            window = resolve_window({"hwnd": target.hwnd})
+            bounds = window["bounds"]
+            return None, (bounds["center_x"], bounds["center_y"])
+        if target.name or target.automation_id or target.element_id:
+            active = get_foreground_window()
+            live_tree = snapshot_from_hwnd(int(active["hwnd"]), max_depth=SNAPSHOT_MAX_DEPTH)
+            node = find_in_tree(
+                live_tree,
+                automation_id=target.automation_id,
+                name=target.name,
+                class_name=target.class_name,
+                control_type=target.control_type,
+                element_id=target.element_id,
+            )
+            if node is None:
+                raise RuntimeError("No matching element was found in the active window.")
+            bounds = node["bounds"]
+            return node, (bounds["center_x"], bounds["center_y"])
+        raise RuntimeError("Target must include coordinates or a resolvable element selector.")
+
+    def move(self, payload: MoveRequest) -> dict[str, Any]:
+        pyautogui.moveTo(payload.x, payload.y, duration=payload.duration)
+        x, y = pyautogui.position()
+        return {"ok": True, "x": x, "y": y}
+
+    def click(self, payload: ClickRequest) -> dict[str, Any]:
+        _node, point = self._resolve_node(payload.target)
+        if point is not None:
+            x, y = point
+            pyautogui.moveTo(x, y, duration=payload.duration)
+            pyautogui.click(x=x, y=y, button=payload.button, clicks=payload.clicks, interval=payload.interval)
+        else:
+            pyautogui.click(button=payload.button, clicks=payload.clicks, interval=payload.interval)
+        x, y = pyautogui.position()
+        return {"ok": True, "x": x, "y": y, "button": payload.button, "clicks": payload.clicks}
+
+    def drag(self, payload: DragRequest) -> dict[str, Any]:
+        if payload.from_target is not None:
+            _, start = self._resolve_node(payload.from_target)
+        else:
+            start = (payload.start_x, payload.start_y)
+        if payload.to_target is not None:
+            _, end = self._resolve_node(payload.to_target)
+        else:
+            end = (payload.end_x, payload.end_y)
+        if not start or None in start or not end or None in end:
+            raise RuntimeError("Drag requires both a start and end target.")
+        pyautogui.moveTo(int(start[0]), int(start[1]), duration=0.0)
+        pyautogui.dragTo(int(end[0]), int(end[1]), duration=payload.duration, button=payload.button)
+        x, y = pyautogui.position()
+        return {"ok": True, "x": x, "y": y, "button": payload.button}
+
+    def scroll(self, payload: ScrollRequest) -> dict[str, Any]:
+        _node, point = self._resolve_node(payload.target)
+        if point is not None:
+            pyautogui.moveTo(point[0], point[1], duration=0.0)
+        pyautogui.scroll(payload.clicks)
+        x, y = pyautogui.position()
+        return {"ok": True, "x": x, "y": y, "clicks": payload.clicks}
+
+    def type_text(self, payload: TypeRequest) -> dict[str, Any]:
+        if payload.target is not None:
+            self.click(ClickRequest(target=payload.target))
+        if payload.clear_first:
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.press("backspace")
+        pyautogui.write(payload.text, interval=payload.interval)
+        return {"ok": True, "typed_length": len(payload.text)}
+
+    def press(self, payload: PressRequest) -> dict[str, Any]:
+        pyautogui.press(payload.key, presses=payload.presses, interval=payload.interval)
+        return {"ok": True, "key": payload.key, "presses": payload.presses}
+
+    def hotkey(self, payload: HotkeyRequest) -> dict[str, Any]:
+        pyautogui.hotkey(*payload.keys)
+        return {"ok": True, "keys": payload.keys}
+
+    def wait(self, payload: WaitRequest) -> dict[str, Any]:
+        short_sleep(payload.seconds)
+        return {"ok": True, "waited_seconds": payload.seconds}
+
+    def run(self, payload: RunRequest) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        for index, step in enumerate(payload.steps, start=1):
+            if step.action == "move":
+                result = self.move(MoveRequest(**step.params))
+            elif step.action == "click":
+                result = self.click(ClickRequest(**step.params))
+            elif step.action == "drag":
+                result = self.drag(DragRequest(**step.params))
+            elif step.action == "scroll":
+                result = self.scroll(ScrollRequest(**step.params))
+            elif step.action == "type":
+                result = self.type_text(TypeRequest(**step.params))
+            elif step.action == "press":
+                result = self.press(PressRequest(**step.params))
+            elif step.action == "hotkey":
+                result = self.hotkey(HotkeyRequest(**step.params))
+            elif step.action == "wait":
+                result = self.wait(WaitRequest(**step.params))
+            else:
+                raise RuntimeError(f"Unsupported action: {step.action}")
+            result["step"] = index
+            results.append(result)
+        return {"ok": True, "results": results}
+
+    def focus_window(self, selector: dict[str, Any]) -> dict[str, Any]:
+        window = resolve_window(selector)
+        return focus_window(int(window["hwnd"]))
+
+    def move_window(self, payload: WindowMoveRequest) -> dict[str, Any]:
+        window = resolve_window(payload.selector.model_dump())
+        bounds = window["bounds"]
+        return set_window_bounds(int(window["hwnd"]), payload.left, payload.top, bounds["width"], bounds["height"])
+
+    def resize_window(self, payload: WindowResizeRequest) -> dict[str, Any]:
+        window = resolve_window(payload.selector.model_dump())
+        bounds = window["bounds"]
+        return set_window_bounds(int(window["hwnd"]), bounds["left"], bounds["top"], payload.width, payload.height)
+
+    def set_window_bounds(self, payload: WindowBoundsRequest) -> dict[str, Any]:
+        window = resolve_window(payload.selector.model_dump())
+        return set_window_bounds(int(window["hwnd"]), payload.left, payload.top, payload.width, payload.height)
+
+    def get_window_monitor(self, selector: dict[str, Any]) -> dict[str, Any]:
+        window = resolve_window(selector)
+        monitor = get_window_monitor(int(window["hwnd"]))
+        return {"window": window, "monitor": monitor}
+
+    def move_window_to_monitor(self, payload: WindowMoveToMonitorRequest) -> dict[str, Any]:
+        window = resolve_window(payload.selector.model_dump())
+        return move_window_to_monitor(
+            int(window["hwnd"]),
+            payload.monitor,
+            position=payload.position,
+            use_work_area=payload.use_work_area,
+        )
+
+    def close_window(self, selector: dict[str, Any]) -> dict[str, Any]:
+        window = resolve_window(selector)
+        return close_window(int(window["hwnd"]))
+
+    def launch_app(self, payload: AppLaunchRequest) -> dict[str, Any]:
+        return launch_app(payload.command, payload.cwd)
+
+    def switch_app(self, selector: dict[str, Any]) -> dict[str, Any]:
+        return switch_to_app(selector)
+
+
+bridge = WindowsBridge()
