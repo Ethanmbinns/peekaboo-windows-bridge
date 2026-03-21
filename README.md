@@ -20,6 +20,7 @@ This project is not the official Peekaboo project. It is a Windows-native bridge
 - screenshots and short screen recordings
 - mouse move, click, scroll, drag, and drop
 - keyboard typing, key presses, and hotkeys
+- safer multi-character typing that prefers clipboard paste for things like URLs
 - screenshot-first action batching with a ready-to-forward `computer_call_output` payload when you want it
 - visible window discovery plus focus, move, resize, and set-bounds
 - app listing, launching, and switching

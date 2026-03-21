@@ -478,6 +478,7 @@ Recommended:
 
 - click or target the input first
 - use `clear_first=true` only when replacing existing text
+- for multi-character strings such as URLs, the bridge now prefers clipboard paste over raw keystrokes when it is safe to do so
 
 ### `drag`
 

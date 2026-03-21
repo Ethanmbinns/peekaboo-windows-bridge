@@ -8,6 +8,8 @@ import cv2
 import mss
 import numpy as np
 import pyautogui
+import win32clipboard
+import win32con
 
 from windows_bridge.config import FAILSAFE_ENABLED, JPEG_QUALITY, SNAPSHOT_MAX_DEPTH, SNAPSHOTS_DIR, VIDEOS_DIR
 from windows_bridge.models import (
@@ -526,6 +528,55 @@ class WindowsBridge:
             },
         }
 
+    def _clipboard_text_state(self) -> tuple[bool, str | None]:
+        try:
+            win32clipboard.OpenClipboard()
+            count = win32clipboard.CountClipboardFormats()
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                return True, str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
+            return count == 0, None
+        finally:
+            try:
+                win32clipboard.CloseClipboard()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _set_clipboard_text(self, text: str) -> None:
+        try:
+            win32clipboard.OpenClipboard()
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
+        finally:
+            try:
+                win32clipboard.CloseClipboard()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _clear_clipboard(self) -> None:
+        try:
+            win32clipboard.OpenClipboard()
+            win32clipboard.EmptyClipboard()
+        finally:
+            try:
+                win32clipboard.CloseClipboard()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _type_via_clipboard(self, text: str) -> bool:
+        clipboard_safe, previous_text = self._clipboard_text_state()
+        if not clipboard_safe:
+            return False
+        self._set_clipboard_text(text)
+        try:
+            pyautogui.hotkey("ctrl", "v")
+            short_sleep(0.05)
+        finally:
+            if previous_text is None:
+                self._clear_clipboard()
+            else:
+                self._set_clipboard_text(previous_text)
+        return True
+
     def move(self, payload: MoveRequest) -> dict[str, Any]:
         pyautogui.moveTo(payload.x, payload.y, duration=payload.duration)
         x, y = pyautogui.position()
@@ -580,8 +631,20 @@ class WindowsBridge:
         if payload.clear_first:
             pyautogui.hotkey("ctrl", "a")
             pyautogui.press("backspace")
-        pyautogui.write(payload.text, interval=payload.interval)
-        return {"ok": True, "typed_length": len(payload.text)}
+        used_clipboard = False
+        if payload.interval == 0.0 and len(payload.text) > 1:
+            try:
+                used_clipboard = self._type_via_clipboard(payload.text)
+            except Exception:  # noqa: BLE001
+                used_clipboard = False
+        if not used_clipboard:
+            interval = payload.interval if payload.interval > 0 else 0.02
+            pyautogui.write(payload.text, interval=interval)
+        return {
+            "ok": True,
+            "typed_length": len(payload.text),
+            "method": "clipboard_paste" if used_clipboard else "keystrokes",
+        }
 
     def press(self, payload: PressRequest) -> dict[str, Any]:
         pyautogui.press(payload.key, presses=payload.presses, interval=payload.interval)
@@ -728,7 +791,15 @@ class WindowsBridge:
                 text = action.get("text")
                 if not isinstance(text, str) or not text:
                     raise RuntimeError("Type actions require non-empty text.")
-                result = self.type_text(TypeRequest(text=text))
+                target = self._computer_target(payload, action)
+                result = self.type_text(
+                    TypeRequest(
+                        text=text,
+                        target=target,
+                        clear_first=bool(action.get("clear_first", False)),
+                        interval=float(action.get("interval", 0.0)),
+                    )
+                )
             elif action_type == "wait":
                 result = self.wait(WaitRequest(seconds=float(action.get("seconds", 2.0))))
             elif action_type == "screenshot":
