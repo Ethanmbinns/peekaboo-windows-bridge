@@ -100,6 +100,42 @@ When `DESKTOP_API_KEY` is set, send:
 
 `X-API-Key: <your key>`
 
+## Action Sequences
+
+`POST /actions/run` can now mix interactive steps and capture steps in one call.
+
+Example:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/actions/run `
+  -ContentType "application/json" `
+  -Body '{
+    "steps": [
+      {
+        "action": "click",
+        "params": {
+          "target": {
+            "snapshot_id": "snap_example",
+            "element_id": "0/1/0"
+          }
+        }
+      },
+      {
+        "action": "wait",
+        "params": {
+          "seconds": 1.0
+        }
+      },
+      {
+        "action": "screenshot",
+        "params": {}
+      }
+    ]
+  }'
+```
+
 ## `see` Example
 
 ```powershell

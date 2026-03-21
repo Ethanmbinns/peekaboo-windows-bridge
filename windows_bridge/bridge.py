@@ -493,6 +493,16 @@ class WindowsBridge:
                 result = self.drag(DragRequest(**step.params))
             elif step.action == "scroll":
                 result = self.scroll(ScrollRequest(**step.params))
+            elif step.action == "screenshot":
+                result = self.screenshot(ScreenshotRequest(**step.params))
+            elif step.action == "screenshot_region":
+                result = self.screenshot_region(RegionScreenshotRequest(**step.params))
+            elif step.action == "see":
+                result = self.see(SeeRequest(**step.params))
+            elif step.action == "record":
+                result = self.record_video(RecordVideoRequest(**step.params))
+            elif step.action == "record_region":
+                result = self.record_region(RegionRecordRequest(**step.params))
             elif step.action == "type":
                 result = self.type_text(TypeRequest(**step.params))
             elif step.action == "press":

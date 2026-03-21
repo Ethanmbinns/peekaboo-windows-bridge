@@ -292,6 +292,15 @@ Typical MCP flow:
 5. call `click(snapshot_id=..., element_id=...)`
 6. call `see` again
 
+If you want fewer round-trips, `run_steps(...)` can now batch mixed actions such as:
+
+- `click`
+- `wait`
+- `screenshot`
+- `see`
+- `type`
+- `press`
+
 For multi-monitor workflows:
 
 1. call `list_screens`
@@ -332,6 +341,54 @@ Preferred target forms:
 - `snapshot_id + name`
 - `snapshot_id + x/y` for cropped-image coordinates
 - plain `x/y` only for full desktop coordinates
+
+### `run_steps`
+
+Use `run_steps` when you want one request to perform a short sequence and return each intermediate result.
+
+Example shape:
+
+```json
+{
+  "steps": [
+    {
+      "action": "click",
+      "params": {
+        "target": {
+          "snapshot_id": "snap_abc123def456",
+          "element_id": "0/1/0"
+        }
+      }
+    },
+    {
+      "action": "wait",
+      "params": {
+        "seconds": 1.0
+      }
+    },
+    {
+      "action": "screenshot",
+      "params": {}
+    }
+  ]
+}
+```
+
+Supported batch actions now include:
+
+- `move`
+- `click`
+- `drag`
+- `scroll`
+- `screenshot`
+- `screenshot_region`
+- `see`
+- `record`
+- `record_region`
+- `type`
+- `press`
+- `hotkey`
+- `wait`
 
 ### `type_text`
 

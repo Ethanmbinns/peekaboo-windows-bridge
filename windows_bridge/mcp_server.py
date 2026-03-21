@@ -261,7 +261,7 @@ def wait(seconds: float) -> dict:
 
 @mcp.tool()
 def run_steps(steps: list[dict]) -> dict:
-    """Run a short scripted sequence of low-level bridge actions."""
+    """Run a short scripted sequence that can mix actions like click, wait, screenshot, and see."""
     return bridge.run(RunRequest(steps=steps))
 
 
