@@ -6,6 +6,7 @@ from windows_bridge.bridge import bridge
 from windows_bridge.models import (
     AppLaunchRequest,
     ClickRequest,
+    ComputerActionBatchRequest,
     DragRequest,
     HotkeyRequest,
     MoveRequest,
@@ -263,6 +264,64 @@ def wait(seconds: float) -> dict:
 def run_steps(steps: list[dict]) -> dict:
     """Run a short scripted sequence that can mix actions like click, wait, screenshot, and see."""
     return bridge.run(RunRequest(steps=steps))
+
+
+@mcp.tool()
+def run_actions(
+    actions: list[dict],
+    snapshot_id: str | None = None,
+    call_id: str | None = None,
+    capture_output: str = "screenshot",
+    screenshot_mode: str = "active_window",
+    monitor: int = 1,
+    hwnd: int | None = None,
+    title_contains: str | None = None,
+    max_depth: int = 4,
+    include_screenshot_base64: bool = True,
+) -> dict:
+    """Run screenshot-first computer-use actions and return the post-action capture payload."""
+    return bridge.run_computer_actions(
+        ComputerActionBatchRequest(
+            actions=actions,
+            snapshot_id=snapshot_id,
+            call_id=call_id,
+            capture_output=capture_output,
+            screenshot_mode=screenshot_mode,
+            monitor=monitor,
+            hwnd=hwnd,
+            title_contains=title_contains,
+            max_depth=max_depth,
+            include_screenshot_base64=include_screenshot_base64,
+        )
+    )
+
+
+@mcp.tool()
+def openai_computer_actions(
+    actions: list[dict],
+    snapshot_id: str | None = None,
+    call_id: str | None = None,
+    capture_output: str = "screenshot",
+    screenshot_mode: str = "active_window",
+    monitor: int = 1,
+    hwnd: int | None = None,
+    title_contains: str | None = None,
+    max_depth: int = 4,
+    include_screenshot_base64: bool = True,
+) -> dict:
+    """Backward-compatible alias for run_actions(...)."""
+    return run_actions(
+        actions=actions,
+        snapshot_id=snapshot_id,
+        call_id=call_id,
+        capture_output=capture_output,
+        screenshot_mode=screenshot_mode,
+        monitor=monitor,
+        hwnd=hwnd,
+        title_contains=title_contains,
+        max_depth=max_depth,
+        include_screenshot_base64=include_screenshot_base64,
+    )
 
 
 @mcp.tool()

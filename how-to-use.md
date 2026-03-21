@@ -66,6 +66,11 @@ If you want something larger, request it explicitly:
 - `screenshot(mode="desktop")`
 - `screenshot_region(...)`
 
+For screenshot-first action batches, this matters a lot:
+
+- if the model saw a cropped active-window screenshot, send that screenshot's `snapshot_id` with the next action batch
+- that makes the model's `x/y` coordinates resolve relative to the image it actually saw
+
 ## Core Workflow
 
 Use this loop for almost everything:
@@ -79,6 +84,13 @@ Use this loop for almost everything:
 7. verify the result before continuing
 
 This is the preferred order because `element_id` values are tied to a specific snapshot.
+
+For screenshot-first computer-use specifically, the matching loop is:
+
+1. send a screenshot-first action batch with `[{ "type": "screenshot" }]`
+2. give that returned screenshot to the model
+3. execute the model's returned `actions[]` in order
+4. return the post-batch screenshot as `computer_call_output`
 
 ## Best Tool Order
 
@@ -292,6 +304,11 @@ Typical MCP flow:
 5. call `click(snapshot_id=..., element_id=...)`
 6. call `see` again
 
+If you want the best general-purpose AI workflow, use:
+
+- `POST /actions/run` with `actions`
+- or MCP `run_actions(...)`
+
 If you want fewer round-trips, `run_steps(...)` can now batch mixed actions such as:
 
 - `click`
@@ -300,6 +317,18 @@ If you want fewer round-trips, `run_steps(...)` can now batch mixed actions such
 - `see`
 - `type`
 - `press`
+
+`run_actions(...)` accepts action objects in this shape:
+
+- `click`
+- `double_click`
+- `scroll`
+- `keypress`
+- `type`
+- `wait`
+- `move`
+- `drag`
+- `screenshot`
 
 For multi-monitor workflows:
 
@@ -389,6 +418,57 @@ Supported batch actions now include:
 - `press`
 - `hotkey`
 - `wait`
+
+### `POST /actions/run`
+
+Use this when your agent is following the screenshot-first computer-use pattern.
+
+Request shape:
+
+```json
+{
+  "snapshot_id": "snap_abc123def456",
+  "call_id": "call_001",
+  "actions": [
+    { "type": "click", "x": 240, "y": 180, "button": "left" },
+    { "type": "wait", "seconds": 1.0 }
+  ],
+  "capture_output": "screenshot",
+  "screenshot_mode": "active_window",
+  "include_screenshot_base64": true
+}
+```
+
+Notes:
+
+- `snapshot_id` is strongly recommended when the screenshot the model saw was an active-window crop
+- `capture_output` can be `screenshot`, `see`, or `none`
+- `call_id` is optional, but if you include it the bridge returns a ready-made `computer_call_output` object
+- if you send `steps` instead of `actions`, the bridge still supports the older scripted sequence format
+
+Screenshot-first example:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/actions/run `
+  -ContentType "application/json" `
+  -Body '{
+    "actions": [
+      { "type": "screenshot" }
+    ],
+    "capture_output": "screenshot",
+    "screenshot_mode": "active_window",
+    "include_screenshot_base64": true
+  }'
+```
+
+The response includes:
+
+- `results`
+- `capture`
+- `snapshot_id`
+- `computer_call_output` when `call_id` is present and screenshot base64 was requested
 
 ### `type_text`
 

@@ -119,6 +119,18 @@ class WaitRequest(BaseModel):
     seconds: float = Field(ge=0.0, le=120.0)
 
 
+class KeypressRequest(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=20)
+
+    @field_validator("keys")
+    @classmethod
+    def validate_keys(cls, value: list[str]) -> list[str]:
+        cleaned = [item.strip() for item in value if item.strip()]
+        if not cleaned:
+            raise ValueError("At least one non-empty key is required.")
+        return cleaned
+
+
 class WindowSelector(BaseModel):
     hwnd: int | None = None
     title_contains: str | None = None
@@ -167,11 +179,13 @@ class RunStep(BaseModel):
     action: Literal[
         "move",
         "click",
+        "double_click",
         "drag",
         "scroll",
         "screenshot",
         "screenshot_region",
         "see",
+        "keypress",
         "record",
         "record_region",
         "type",
@@ -184,3 +198,16 @@ class RunStep(BaseModel):
 
 class RunRequest(BaseModel):
     steps: list[RunStep] = Field(min_length=1, max_length=100)
+
+
+class ComputerActionBatchRequest(BaseModel):
+    actions: list[dict] = Field(min_length=1, max_length=100)
+    snapshot_id: str | None = None
+    call_id: str | None = None
+    capture_output: Literal["screenshot", "see", "none"] = "screenshot"
+    screenshot_mode: Literal["active_window", "window", "monitor", "desktop"] = "active_window"
+    monitor: int = Field(default=1, ge=0)
+    hwnd: int | None = None
+    title_contains: str | None = None
+    max_depth: int = Field(default=4, ge=1, le=8)
+    include_screenshot_base64: bool = True

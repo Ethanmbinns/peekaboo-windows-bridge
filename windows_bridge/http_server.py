@@ -11,6 +11,7 @@ from windows_bridge.models import (
     AppLaunchRequest,
     AppSelector,
     ClickRequest,
+    ComputerActionBatchRequest,
     DragRequest,
     HotkeyRequest,
     MoveRequest,
@@ -76,6 +77,7 @@ def root(_: None = Depends(require_api_key)) -> dict:
         "auth_header": "X-API-Key" if API_KEY else None,
         "captures_dir": str(CAPTURES_DIR),
         "mcp_entrypoint": "python .\\windows_bridge_mcp.py",
+        "computer_actions_route": "/actions/run",
     }
 
 
@@ -178,8 +180,15 @@ def wait(payload: WaitRequest, _: None = Depends(require_api_key)) -> dict:
 
 
 @app.post("/actions/run")
-def run_actions(payload: RunRequest, _: None = Depends(require_api_key)) -> dict:
-    return as_http_error(bridge.run, payload)
+def run_actions(payload: dict, _: None = Depends(require_api_key)) -> dict:
+    if "steps" in payload:
+        return as_http_error(bridge.run, RunRequest(**payload))
+    return as_http_error(bridge.run_computer_actions, ComputerActionBatchRequest(**payload))
+
+
+@app.post("/openai/computer/actions")
+def run_openai_computer_actions(payload: ComputerActionBatchRequest, _: None = Depends(require_api_key)) -> dict:
+    return as_http_error(bridge.run_computer_actions, payload)
 
 
 @app.post("/window/focus")

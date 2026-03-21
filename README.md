@@ -6,6 +6,7 @@ It exposes:
 
 - a local FastAPI server for screenshots, UI snapshots, window/app control, and input automation
 - a stdio MCP server for AI tools such as `see`, `click`, `type_text`, `window_focus`, and `app_launch`
+- a computer-use batch route that accepts action arrays like `click`, `double_click`, `scroll`, `keypress`, `type`, `wait`, `move`, `drag`, and `screenshot`
 - low-level mouse and keyboard fallbacks for apps that do not expose rich UI Automation data
 
 This project is not the official Peekaboo project. It is a Windows-native bridge designed around the same local, agent-friendly workflow.
@@ -19,6 +20,7 @@ This project is not the official Peekaboo project. It is a Windows-native bridge
 - screenshots and short screen recordings
 - mouse move, click, scroll, drag, and drop
 - keyboard typing, key presses, and hotkeys
+- screenshot-first action batching with a ready-to-forward `computer_call_output` payload when you want it
 - visible window discovery plus focus, move, resize, and set-bounds
 - app listing, launching, and switching
 - FastAPI and MCP backed by the same Windows bridge code
@@ -135,6 +137,95 @@ Invoke-RestMethod `
     ]
   }'
 ```
+
+## Computer-Use Best Practice
+
+`POST /actions/run` now supports both:
+
+- the older `steps` format
+- the screenshot-first `actions` format used by modern computer-use harnesses
+
+In `actions` mode, the bridge runs each action in order and returns the updated screenshot payload after the batch finishes.
+
+Supported action types in `actions` mode:
+
+- `click`
+- `double_click`
+- `scroll`
+- `keypress`
+- `type`
+- `wait`
+- `move`
+- `drag`
+- `screenshot`
+
+Important rule for this bridge:
+
+- if the model acted on a cropped active-window screenshot, pass that screenshot's `snapshot_id` back with the action batch so `x/y` are translated correctly
+
+Screenshot-first example:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/actions/run `
+  -ContentType "application/json" `
+  -Body '{
+    "actions": [
+      { "type": "screenshot" }
+    ],
+    "capture_output": "screenshot",
+    "screenshot_mode": "active_window",
+    "include_screenshot_base64": true
+  }'
+```
+
+Click, wait, then return the next screenshot:
+
+```powershell
+$shot = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/actions/run `
+  -ContentType "application/json" `
+  -Body '{
+    "actions": [
+      { "type": "screenshot" }
+    ],
+    "capture_output": "screenshot",
+    "screenshot_mode": "active_window",
+    "include_screenshot_base64": true
+  }'
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/actions/run `
+  -ContentType "application/json" `
+  -Body (@{
+    snapshot_id = $shot.snapshot_id
+    call_id = "call_example"
+    actions = @(
+      @{
+        type = "click"
+        x = 240
+        y = 180
+        button = "left"
+      },
+      @{
+        type = "wait"
+        seconds = 1.0
+      }
+    )
+    capture_output = "screenshot"
+    screenshot_mode = "active_window"
+    include_screenshot_base64 = $true
+  } | ConvertTo-Json -Depth 6)
+```
+
+The response includes:
+
+- `results` for each executed action
+- `capture` with the new screenshot or `see` result
+- `computer_call_output` when `call_id` and screenshot base64 are present
 
 ## `see` Example
 

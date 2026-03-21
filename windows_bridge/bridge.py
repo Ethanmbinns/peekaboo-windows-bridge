@@ -13,9 +13,11 @@ from windows_bridge.config import FAILSAFE_ENABLED, JPEG_QUALITY, SNAPSHOT_MAX_D
 from windows_bridge.models import (
     AppLaunchRequest,
     ClickRequest,
+    ComputerActionBatchRequest,
     DragRequest,
     ElementQuery,
     HotkeyRequest,
+    KeypressRequest,
     MoveRequest,
     PressRequest,
     RegionRecordRequest,
@@ -421,6 +423,109 @@ class WindowsBridge:
             return node, (bounds["center_x"], bounds["center_y"])
         raise RuntimeError("Target must include coordinates or a resolvable element selector.")
 
+    def _normalize_key_name(self, key: str) -> str:
+        mapping = {
+            "CTRL": "ctrl",
+            "CONTROL": "ctrl",
+            "ALT": "alt",
+            "SHIFT": "shift",
+            "CMD": "win",
+            "COMMAND": "win",
+            "META": "win",
+            "SUPER": "win",
+            "ENTER": "enter",
+            "RETURN": "enter",
+            "ESC": "esc",
+            "ESCAPE": "esc",
+            "SPACE": "space",
+            "TAB": "tab",
+            "BACKSPACE": "backspace",
+            "DELETE": "delete",
+            "UP": "up",
+            "DOWN": "down",
+            "LEFT": "left",
+            "RIGHT": "right",
+            "PAGEUP": "pageup",
+            "PAGEDOWN": "pagedown",
+            "HOME": "home",
+            "END": "end",
+        }
+        normalized = key.strip()
+        if not normalized:
+            raise RuntimeError("Keypress actions require non-empty key names.")
+        upper = normalized.upper()
+        if upper in mapping:
+            return mapping[upper]
+        if upper.startswith("ARROW"):
+            return upper.replace("ARROW", "").lower()
+        return normalized.lower()
+
+    def _computer_target(
+        self,
+        payload: ComputerActionBatchRequest,
+        action: dict[str, Any],
+    ) -> ElementQuery | None:
+        x = action.get("x")
+        y = action.get("y")
+        if x is None or y is None:
+            return None
+        if payload.snapshot_id:
+            return ElementQuery(snapshot_id=payload.snapshot_id, x=int(x), y=int(y))
+        return ElementQuery(x=int(x), y=int(y))
+
+    def _computer_capture(self, payload: ComputerActionBatchRequest) -> dict[str, Any] | None:
+        if payload.capture_output == "none":
+            return None
+        if payload.capture_output == "see":
+            return self.see(
+                SeeRequest(
+                    mode=payload.screenshot_mode,
+                    hwnd=payload.hwnd,
+                    title_contains=payload.title_contains,
+                    monitor=payload.monitor,
+                    max_depth=payload.max_depth,
+                    include_screenshot_base64=payload.include_screenshot_base64,
+                )
+            )
+        return self.screenshot(
+            ScreenshotRequest(
+                mode=payload.screenshot_mode,
+                hwnd=payload.hwnd,
+                title_contains=payload.title_contains,
+                monitor=payload.monitor,
+                return_base64=payload.include_screenshot_base64,
+            )
+        )
+
+    def _computer_call_output(
+        self,
+        call_id: str | None,
+        capture: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not call_id or capture is None:
+            return None
+        image_base64 = capture.get("base64")
+        if image_base64 is None:
+            screenshot = capture.get("screenshot")
+            if isinstance(screenshot, dict):
+                image_base64 = screenshot.get("base64")
+        if not image_base64:
+            return None
+        image_format = capture.get("format")
+        if image_format is None:
+            screenshot = capture.get("screenshot")
+            if isinstance(screenshot, dict):
+                image_format = screenshot.get("format", "png")
+        return {
+            "type": "computer_call_output",
+            "call_id": call_id,
+            "output": {
+                "type": "computer_screenshot",
+                "image_url": f"data:image/{image_format or 'png'};base64,{image_base64}",
+                "detail": "original",
+            },
+        }
+
     def move(self, payload: MoveRequest) -> dict[str, Any]:
         pyautogui.moveTo(payload.x, payload.y, duration=payload.duration)
         x, y = pyautogui.position()
@@ -461,6 +566,14 @@ class WindowsBridge:
         x, y = pyautogui.position()
         return {"ok": True, "x": x, "y": y, "clicks": payload.clicks}
 
+    def keypress(self, payload: KeypressRequest) -> dict[str, Any]:
+        normalized = [self._normalize_key_name(key) for key in payload.keys]
+        if len(normalized) == 1:
+            pyautogui.press(normalized[0])
+        else:
+            pyautogui.hotkey(*normalized)
+        return {"ok": True, "keys": normalized}
+
     def type_text(self, payload: TypeRequest) -> dict[str, Any]:
         if payload.target is not None:
             self.click(ClickRequest(target=payload.target))
@@ -489,6 +602,10 @@ class WindowsBridge:
                 result = self.move(MoveRequest(**step.params))
             elif step.action == "click":
                 result = self.click(ClickRequest(**step.params))
+            elif step.action == "double_click":
+                double_click_params = dict(step.params)
+                double_click_params["clicks"] = 2
+                result = self.click(ClickRequest(**double_click_params))
             elif step.action == "drag":
                 result = self.drag(DragRequest(**step.params))
             elif step.action == "scroll":
@@ -499,6 +616,8 @@ class WindowsBridge:
                 result = self.screenshot_region(RegionScreenshotRequest(**step.params))
             elif step.action == "see":
                 result = self.see(SeeRequest(**step.params))
+            elif step.action == "keypress":
+                result = self.keypress(KeypressRequest(**step.params))
             elif step.action == "record":
                 result = self.record_video(RecordVideoRequest(**step.params))
             elif step.action == "record_region":
@@ -516,6 +635,122 @@ class WindowsBridge:
             result["step"] = index
             results.append(result)
         return {"ok": True, "results": results}
+
+    def run_computer_actions(self, payload: ComputerActionBatchRequest) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        for index, action in enumerate(payload.actions, start=1):
+            action_type = str(action.get("type", "")).strip()
+            if not action_type:
+                raise RuntimeError("Each computer action requires a non-empty 'type'.")
+            if action_type == "click":
+                result = self.click(
+                    ClickRequest(
+                        target=self._computer_target(payload, action),
+                        button=str(action.get("button", "left")),
+                    )
+                )
+            elif action_type == "double_click":
+                result = self.click(
+                    ClickRequest(
+                        target=self._computer_target(payload, action),
+                        button=str(action.get("button", "left")),
+                        clicks=2,
+                    )
+                )
+            elif action_type == "move":
+                target = self._computer_target(payload, action)
+                if target is None:
+                    raise RuntimeError("Move actions require x and y.")
+                _, point = self._resolve_node(target)
+                if point is None:
+                    raise RuntimeError("Move actions require coordinates.")
+                result = self.move(MoveRequest(x=int(point[0]), y=int(point[1])))
+            elif action_type == "drag":
+                path = action.get("path")
+                if isinstance(path, list) and len(path) >= 2:
+                    points = []
+                    for point in path:
+                        point_target = self._computer_target(
+                            payload,
+                            {"x": point.get("x"), "y": point.get("y")},
+                        )
+                        if point_target is None:
+                            raise RuntimeError("Drag path entries require x and y.")
+                        _, resolved = self._resolve_node(point_target)
+                        if resolved is None:
+                            raise RuntimeError("Drag path coordinates could not be resolved.")
+                        points.append((int(resolved[0]), int(resolved[1])))
+                    pyautogui.moveTo(points[0][0], points[0][1], duration=0.0)
+                    pyautogui.mouseDown(button=str(action.get("button", "left")))
+                    try:
+                        for x, y in points[1:]:
+                            pyautogui.moveTo(x, y, duration=0.15)
+                    finally:
+                        pyautogui.mouseUp(button=str(action.get("button", "left")))
+                    result = {"ok": True, "path": points, "button": str(action.get("button", "left"))}
+                else:
+                    start_x = action.get("x", action.get("start_x"))
+                    start_y = action.get("y", action.get("start_y"))
+                    end_x = action.get("end_x")
+                    end_y = action.get("end_y")
+                    if None in (start_x, start_y, end_x, end_y):
+                        raise RuntimeError("Drag actions require x/y and end_x/end_y, or a path.")
+                    from_target = self._computer_target(payload, {"x": start_x, "y": start_y})
+                    to_target = self._computer_target(payload, {"x": end_x, "y": end_y})
+                    result = self.drag(
+                        DragRequest(
+                            from_target=from_target,
+                            to_target=to_target,
+                            button=str(action.get("button", "left")),
+                            duration=float(action.get("duration", 0.5)),
+                        )
+                    )
+            elif action_type == "scroll":
+                target = self._computer_target(payload, action)
+                if target is not None:
+                    _, point = self._resolve_node(target)
+                    if point is not None:
+                        pyautogui.moveTo(point[0], point[1], duration=0.0)
+                scroll_x = int(action.get("scrollX", action.get("scroll_x", 0)) or 0)
+                scroll_y = int(action.get("scrollY", action.get("scroll_y", 0)) or 0)
+                if scroll_y:
+                    pyautogui.scroll(scroll_y)
+                if scroll_x:
+                    pyautogui.hscroll(scroll_x)
+                x, y = pyautogui.position()
+                result = {"ok": True, "x": x, "y": y, "scroll_x": scroll_x, "scroll_y": scroll_y}
+            elif action_type == "keypress":
+                keys = action.get("keys")
+                if not isinstance(keys, list):
+                    raise RuntimeError("Keypress actions require a 'keys' array.")
+                result = self.keypress(KeypressRequest(keys=[str(key) for key in keys]))
+            elif action_type == "type":
+                text = action.get("text")
+                if not isinstance(text, str) or not text:
+                    raise RuntimeError("Type actions require non-empty text.")
+                result = self.type_text(TypeRequest(text=text))
+            elif action_type == "wait":
+                result = self.wait(WaitRequest(seconds=float(action.get("seconds", 2.0))))
+            elif action_type == "screenshot":
+                result = {"ok": True, "requested_capture": True}
+            else:
+                raise RuntimeError(f"Unsupported computer action: {action_type}")
+            result["step"] = index
+            result["type"] = action_type
+            results.append(result)
+
+        capture = self._computer_capture(payload)
+        response: dict[str, Any] = {
+            "ok": True,
+            "snapshot_id": capture.get("snapshot_id") if capture else None,
+            "coordinate_space": "snapshot" if payload.snapshot_id else "screen",
+            "results": results,
+            "capture": capture,
+        }
+        computer_call_output = self._computer_call_output(payload.call_id, capture)
+        if computer_call_output is not None:
+            response["computer_call_output"] = computer_call_output
+        return response
 
     def focus_window(self, selector: dict[str, Any]) -> dict[str, Any]:
         window = resolve_window(selector)
