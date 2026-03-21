@@ -13,6 +13,7 @@ This project is not the official Peekaboo project. It is a Windows-native bridge
 ## Features
 
 - `see` captures a screenshot plus a Windows UI Automation tree for the active window or a selected window
+- `screenshot` now defaults to a tight active-window crop instead of a full desktop image
 - element-targeted actions via `snapshot_id` + `element_id`
 - screenshots and short screen recordings
 - mouse move, click, scroll, drag, and drop
@@ -38,6 +39,8 @@ python .\desktop_control_api.py
 Default address:
 
 `http://127.0.0.1:8000`
+
+The default `screenshot` behavior is now active-window focused. Use explicit monitor or desktop modes when you want a larger capture.
 
 ## Run The MCP Server
 
@@ -104,6 +107,28 @@ Invoke-RestMethod `
   -Uri http://127.0.0.1:8000/see `
   -ContentType "application/json" `
   -Body '{"mode":"active_window","max_depth":4}'
+```
+
+## Default Screenshot Example
+
+This now returns a tight crop of the foreground window:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/screen/screenshot `
+  -ContentType "application/json" `
+  -Body '{}'
+```
+
+To force a full virtual desktop capture:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/screen/screenshot `
+  -ContentType "application/json" `
+  -Body '{"mode":"desktop"}'
 ```
 
 ## Multi-Monitor Notes

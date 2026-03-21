@@ -50,6 +50,20 @@ Use these tools when working across displays:
 - `window_get_monitor(...)`
 - `window_move_to_monitor(...)`
 
+## Screenshot Default
+
+The generic `screenshot` tool now defaults to:
+
+- the active window only
+
+That is intentional. It makes click targeting much easier than a full-desktop image.
+
+If you want something larger, request it explicitly:
+
+- `screenshot(mode="monitor", monitor=2)`
+- `screenshot(mode="desktop")`
+- `screenshot_region(...)`
+
 ## Core Workflow
 
 Use this loop for almost everything:
@@ -139,6 +153,18 @@ Invoke-RestMethod `
   -Uri http://127.0.0.1:8000/see `
   -ContentType "application/json" `
   -Body '{"mode":"active_window","max_depth":4}'
+```
+
+### Default Screenshot Behavior
+
+This returns the foreground window crop:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/screen/screenshot `
+  -ContentType "application/json" `
+  -Body '{}'
 ```
 
 ### Capture A Snapshot And Click An Element

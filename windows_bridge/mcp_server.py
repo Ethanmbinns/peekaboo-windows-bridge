@@ -60,9 +60,25 @@ def see(
 
 
 @mcp.tool()
-def screenshot(monitor: int = 1, image_format: str = "png", return_base64: bool = False) -> dict:
-    """Capture a raw monitor screenshot."""
-    return bridge.screenshot(ScreenshotRequest(monitor=monitor, format=image_format, return_base64=return_base64))
+def screenshot(
+    mode: str = "active_window",
+    monitor: int = 1,
+    hwnd: int | None = None,
+    title_contains: str | None = None,
+    image_format: str = "png",
+    return_base64: bool = False,
+) -> dict:
+    """Capture a screenshot. Defaults to a tight active-window crop."""
+    return bridge.screenshot(
+        ScreenshotRequest(
+            mode=mode,
+            monitor=monitor,
+            hwnd=hwnd,
+            title_contains=title_contains,
+            format=image_format,
+            return_base64=return_base64,
+        )
+    )
 
 
 @mcp.tool()

@@ -28,6 +28,9 @@ class SeeRequest(BaseModel):
 
 
 class ScreenshotRequest(BaseModel):
+    mode: Literal["active_window", "window", "monitor", "desktop"] = "active_window"
+    hwnd: int | None = None
+    title_contains: str | None = None
     monitor: int = Field(default=1, ge=0)
     format: Literal["png", "jpeg"] = "png"
     return_base64: bool = False

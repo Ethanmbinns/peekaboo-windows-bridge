@@ -110,18 +110,51 @@ class WindowsBridge:
         return path
 
     def screenshot(self, payload: ScreenshotRequest) -> dict[str, Any]:
-        monitor = self._monitor_spec(payload.monitor)
-        image_bytes = self._capture_rect(monitor, payload.format)
-        filename = timestamp_slug("screenshot", "jpg" if payload.format == "jpeg" else "png")
-        path = self._save_capture(image_bytes, filename)
-        response: dict[str, Any] = {
-            "ok": True,
-            "filename": filename,
-            "path": str(path),
-            "monitor": payload.monitor,
-            "monitor_bounds": get_monitor(payload.monitor)["bounds"],
-            "format": payload.format,
-        }
+        response: dict[str, Any]
+        if payload.mode == "desktop":
+            monitor = self._monitor_spec(0)
+            image_bytes = self._capture_rect(monitor, payload.format)
+            filename = timestamp_slug("desktop", "jpg" if payload.format == "jpeg" else "png")
+            path = self._save_capture(image_bytes, filename)
+            response = {
+                "ok": True,
+                "filename": filename,
+                "path": str(path),
+                "mode": "desktop",
+                "monitor": 0,
+                "monitor_bounds": get_monitor(0)["bounds"],
+                "format": payload.format,
+            }
+        elif payload.mode == "monitor":
+            monitor = self._monitor_spec(payload.monitor)
+            image_bytes = self._capture_rect(monitor, payload.format)
+            filename = timestamp_slug("monitor", "jpg" if payload.format == "jpeg" else "png")
+            path = self._save_capture(image_bytes, filename)
+            response = {
+                "ok": True,
+                "filename": filename,
+                "path": str(path),
+                "mode": "monitor",
+                "monitor": payload.monitor,
+                "monitor_bounds": get_monitor(payload.monitor)["bounds"],
+                "format": payload.format,
+            }
+        else:
+            if payload.mode == "active_window":
+                window = get_foreground_window()
+            else:
+                window = resolve_window({"hwnd": payload.hwnd, "title_contains": payload.title_contains})
+            path = self._capture_window(int(window["hwnd"]), payload.format)
+            image_bytes = path.read_bytes()
+            response = {
+                "ok": True,
+                "filename": path.name,
+                "path": str(path),
+                "mode": payload.mode,
+                "window": window,
+                "bounds": window["bounds"],
+                "format": payload.format,
+            }
         if payload.return_base64:
             response["base64"] = base64.b64encode(image_bytes).decode("ascii")
         return response
@@ -253,7 +286,7 @@ class WindowsBridge:
         max_depth = min(payload.max_depth, SNAPSHOT_MAX_DEPTH)
         monitor_bounds = None
         if payload.mode == "desktop":
-            shot = self.screenshot(ScreenshotRequest(monitor=0, format=payload.image_format))
+            shot = self.screenshot(ScreenshotRequest(mode="desktop", monitor=0, format=payload.image_format))
             tree = {
                 "element_id": "0",
                 "name": "Desktop",
@@ -269,7 +302,7 @@ class WindowsBridge:
             }
             target = {"mode": "desktop"}
         elif payload.mode == "monitor":
-            shot = self.screenshot(ScreenshotRequest(monitor=payload.monitor, format=payload.image_format))
+            shot = self.screenshot(ScreenshotRequest(mode="monitor", monitor=payload.monitor, format=payload.image_format))
             tree = {
                 "element_id": "0",
                 "name": f"Monitor {payload.monitor}",
