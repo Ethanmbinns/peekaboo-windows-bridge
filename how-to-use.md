@@ -58,6 +58,8 @@ The generic `screenshot` tool now defaults to:
 
 That is intentional. It makes click targeting much easier than a full-desktop image.
 
+It also returns a `snapshot_id`, so image-local `x/y` coordinates from that crop can be translated back to the real screen.
+
 If you want something larger, request it explicitly:
 
 - `screenshot(mode="monitor", monitor=2)`
@@ -98,14 +100,14 @@ In practice that means:
 
 ### Snapshot
 
-A snapshot is created by `see`.
+A snapshot is created by `see`, and also by `screenshot`.
 
 It contains:
 
 - `snapshot_id`
 - a screenshot file path
 - the target window or monitor metadata
-- a UI Automation tree
+- a UI Automation tree when available
 
 You should treat `element_id` values as valid only for that snapshot. If the UI changes, capture a new one.
 
@@ -166,6 +168,33 @@ Invoke-RestMethod `
   -ContentType "application/json" `
   -Body '{}'
 ```
+
+### Click Using Coordinates From A Cropped Screenshot
+
+If you visually pick `x/y` from a cropped screenshot, send them back with the returned `snapshot_id`:
+
+```powershell
+$shot = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/screen/screenshot `
+  -ContentType "application/json" `
+  -Body '{}'
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/click `
+  -ContentType "application/json" `
+  -Body (@{
+    target = @{
+      snapshot_id = $shot.snapshot_id
+      x = 240
+      y = 180
+    }
+    button = "left"
+  } | ConvertTo-Json -Depth 5)
+```
+
+Those `x/y` values are interpreted relative to the cropped screenshot, not the full desktop.
 
 ### Capture A Snapshot And Click An Element
 
@@ -301,7 +330,8 @@ Preferred target forms:
 - `snapshot_id + element_id`
 - `snapshot_id + automation_id`
 - `snapshot_id + name`
-- `x/y`
+- `snapshot_id + x/y` for cropped-image coordinates
+- plain `x/y` only for full desktop coordinates
 
 ### `type_text`
 

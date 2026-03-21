@@ -123,6 +123,7 @@ class WindowsBridge:
                 "mode": "desktop",
                 "monitor": 0,
                 "monitor_bounds": get_monitor(0)["bounds"],
+                "bounds": get_monitor(0)["bounds"],
                 "format": payload.format,
             }
         elif payload.mode == "monitor":
@@ -137,6 +138,7 @@ class WindowsBridge:
                 "mode": "monitor",
                 "monitor": payload.monitor,
                 "monitor_bounds": get_monitor(payload.monitor)["bounds"],
+                "bounds": get_monitor(payload.monitor)["bounds"],
                 "format": payload.format,
             }
         else:
@@ -155,6 +157,27 @@ class WindowsBridge:
                 "bounds": window["bounds"],
                 "format": payload.format,
             }
+        snap_id = snapshot_id()
+        snapshot_record = {
+            "snapshot_id": snap_id,
+            "created_at": utc_now_iso(),
+            "target": {
+                "mode": response["mode"],
+                "window": response.get("window"),
+                "monitor": response.get("monitor"),
+            },
+            "screenshot": {
+                "filename": response["filename"],
+                "path": response["path"],
+                "format": response["format"],
+            },
+            "bounds": response["bounds"],
+            "tree": None,
+        }
+        self.snapshots.put(snap_id, snapshot_record)
+        write_json(SNAPSHOTS_DIR / f"{snap_id}.json", snapshot_record)
+        response["snapshot_id"] = snap_id
+        response["coordinate_space"] = "snapshot"
         if payload.return_base64:
             response["base64"] = base64.b64encode(image_bytes).decode("ascii")
         return response
@@ -301,6 +324,7 @@ class WindowsBridge:
                 "children": [],
             }
             target = {"mode": "desktop"}
+            monitor_bounds = shot["bounds"]
         elif payload.mode == "monitor":
             shot = self.screenshot(ScreenshotRequest(mode="monitor", monitor=payload.monitor, format=payload.image_format))
             tree = {
@@ -352,12 +376,18 @@ class WindowsBridge:
     def _resolve_node(self, target: ElementQuery | None) -> tuple[dict[str, Any] | None, tuple[int, int] | None]:
         if target is None:
             return None, None
-        if target.x is not None and target.y is not None:
-            return None, (target.x, target.y)
         if target.snapshot_id:
             snapshot = self.get_snapshot(target.snapshot_id)
+            if target.x is not None and target.y is not None:
+                bounds = snapshot.get("bounds")
+                if not bounds:
+                    raise RuntimeError("Snapshot coordinates are unavailable for this snapshot.")
+                return None, (bounds["left"] + target.x, bounds["top"] + target.y)
+            tree = snapshot.get("tree")
+            if not tree:
+                raise RuntimeError("This snapshot does not contain a UI tree. Use snapshot-local coordinates instead.")
             node = find_in_tree(
-                snapshot["tree"],
+                tree,
                 element_id=target.element_id,
                 automation_id=target.automation_id,
                 name=target.name,
@@ -368,6 +398,8 @@ class WindowsBridge:
                 raise RuntimeError("No matching element was found in the snapshot.")
             bounds = node["bounds"]
             return node, (bounds["center_x"], bounds["center_y"])
+        if target.x is not None and target.y is not None:
+            return None, (target.x, target.y)
         if target.hwnd:
             window = resolve_window({"hwnd": target.hwnd})
             bounds = window["bounds"]

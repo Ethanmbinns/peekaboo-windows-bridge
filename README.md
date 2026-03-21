@@ -14,6 +14,7 @@ This project is not the official Peekaboo project. It is a Windows-native bridge
 
 - `see` captures a screenshot plus a Windows UI Automation tree for the active window or a selected window
 - `screenshot` now defaults to a tight active-window crop instead of a full desktop image
+- `screenshot` now returns a `snapshot_id`, so cropped-image coordinates can be translated back to real screen coordinates
 - element-targeted actions via `snapshot_id` + `element_id`
 - screenshots and short screen recordings
 - mouse move, click, scroll, drag, and drop
@@ -120,6 +121,8 @@ Invoke-RestMethod `
   -ContentType "application/json" `
   -Body '{}'
 ```
+
+The response includes a `snapshot_id`. If you pick `x/y` from that cropped image, pass the `snapshot_id` back into `click` so the bridge can translate those coordinates correctly.
 
 To force a full virtual desktop capture:
 
