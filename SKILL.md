@@ -49,7 +49,8 @@ v2 fixes that by making session observation coordinates the default.
 - screenshots default to the active window unless you choose another scope
 - MCP is the primary interface
 - HTTP mirrors the MCP tools
-- OCR is not installed in this v2 build, so `include_ocr=true` returns an unavailable placeholder
+- OCR is available through `include_ocr=true`
+- richer browser metadata is Chrome-only and exposed via `browser_mode=true`
 
 ## Public Tools
 
@@ -89,10 +90,18 @@ observe(
     scope: str = "active_window",
     hwnd: int | None = None,
     title_contains: str | None = None,
+    title_regex: str | None = None,
+    url_contains: str | None = None,
     pid: int | None = None,
     monitor: int = 1,
     include_tree: bool = False,
     include_ocr: bool = False,
+    browser_mode: bool = False,
+    include_elements: bool = False,
+    include_clickable_candidates: bool = False,
+    include_regions: bool = False,
+    include_summary: bool = False,
+    debug_overlay: bool = False,
     image_format: str = "png",
     image_quality: int = 85,
 )
@@ -107,11 +116,19 @@ HTTP:
   "window_selector": {
     "hwnd": 123,
     "title_contains": "Chrome",
+    "title_regex": "Chrome$",
+    "url_contains": "wordpress",
     "pid": 456
   },
   "monitor": 1,
   "include_tree": false,
   "include_ocr": false,
+  "browser_mode": false,
+  "include_elements": false,
+  "include_clickable_candidates": false,
+  "include_regions": false,
+  "include_summary": false,
+  "debug_overlay": false,
   "image_format": "png",
   "image_quality": 85
 }
@@ -178,6 +195,12 @@ Important `capture` fields:
 - `monitor`
 - `tree` when requested
 - `ocr` when requested
+- `elements` when requested
+- `clickable_candidates` when requested
+- `regions` when requested
+- `summary` when requested
+- `browser` when `browser_mode=true`
+- `debug_overlay_path` and `debug_overlay_url` when requested
 
 ## `act`
 
@@ -237,10 +260,23 @@ when you intentionally want raw desktop coordinates.
 - `drag`
 - `scroll`
 - `type`
+- `find_text`
+- `click_text`
+- `click_label`
+- `type_into_text_near`
+- `click_right_of_text`
+- `click_below_text`
+- `click_inside_nearest_panel`
 - `press`
 - `hotkey`
 - `keypress`
 - `wait`
+- `wait_for_text`
+- `wait_for_window_title`
+- `wait_for_element_name`
+- `wait_for_visual_change`
+- `paste_text`
+- `paste_html`
 
 ### Action examples
 
@@ -766,8 +802,8 @@ file(command="open", path="C:\\Users\\ethan\\Desktop\\notes.txt")
 Use this for websites and web apps.
 
 1. `window(command="focus", title_contains="Chrome")`
-2. `observe(scope="active_window")`
-3. `act(... click/type/wait ...)`
+2. `observe(scope="active_window", include_ocr=True, include_elements=True, include_clickable_candidates=True, browser_mode=True)`
+3. `act(... click_text/type_into_text_near/wait_for_text ...)`
 4. verify with returned `capture`
 
 Example:
@@ -779,10 +815,15 @@ act(
     actions=[
         {"type": "type", "x": 300, "y": 52, "text": "https://example.com", "clear_first": True},
         {"type": "press", "key": "enter"},
-        {"type": "wait", "seconds": 2.0},
+        {"type": "wait_for_text", "text": "Example Domain", "timeout": 8},
     ],
 )
 ```
+
+Chrome-only helpers:
+
+- `observe(..., browser_mode=True)` adds page title, current URL, tab count, and browser-derived controls
+- `window(command="focus_tab", title_contains="Home")` focuses a visible Chrome tab by title
 
 ## WordPress / CMS Workflow
 

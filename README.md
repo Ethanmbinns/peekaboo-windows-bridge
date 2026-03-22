@@ -96,14 +96,50 @@ Invoke-RestMethod `
   }'
 ```
 
+Richer observation and semantic targeting:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/observe `
+  -ContentType "application/json" `
+  -Body '{
+    "scope":"active_window",
+    "include_ocr": true,
+    "include_elements": true,
+    "include_clickable_candidates": true,
+    "include_regions": true,
+    "include_summary": true,
+    "browser_mode": true
+  }'
+```
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/act `
+  -ContentType "application/json" `
+  -Body '{
+    "session_id": "session_example",
+    "actions": [
+      { "type": "click_text", "text": "Publish", "match": "exact" },
+      { "type": "wait_for_text", "text": "Update", "timeout": 8 }
+    ]
+  }'
+```
+
 ## What v2 Adds
 
 - session-based observation context
 - observation-local coordinates by default
+- built-in OCR with bounding boxes, confidence, and line/block ids
+- merged discoverable elements, clickable candidates, regions, and summaries
+- Chrome-aware browser mode and tab focusing
+- semantic action types such as `click_text`, `type_into_text_near`, and `wait_for_text`
 - compact normalized responses
 - window state control
 - app lifecycle control
-- text clipboard control
+- plain-text and HTML clipboard support
 - user-level file operations
 
 ## Canonical AI Guide

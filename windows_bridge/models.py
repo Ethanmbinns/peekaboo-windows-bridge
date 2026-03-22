@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, field_validator
 class WindowSelector(BaseModel):
     hwnd: int | None = None
     title_contains: str | None = None
+    title_regex: str | None = None
+    url_contains: str | None = None
     pid: int | None = None
 
 
@@ -18,6 +20,12 @@ class ObserveRequest(BaseModel):
     monitor: int = Field(default=1, ge=0)
     include_tree: bool = False
     include_ocr: bool = False
+    browser_mode: bool = False
+    include_elements: bool = False
+    include_clickable_candidates: bool = False
+    include_regions: bool = False
+    include_summary: bool = False
+    debug_overlay: bool = False
     image_format: Literal["png", "jpeg"] = "png"
     image_quality: int = Field(default=85, ge=1, le=95)
 
@@ -37,6 +45,7 @@ class WindowCommandRequest(BaseModel):
         "list",
         "get_active",
         "focus",
+        "focus_tab",
         "minimize",
         "maximize",
         "restore",
@@ -68,6 +77,7 @@ class AppCommandRequest(BaseModel):
 class ClipboardCommandRequest(BaseModel):
     command: Literal["get", "set", "clear"]
     text: str | None = None
+    format: Literal["plain", "html"] = "plain"
 
 
 class FileCommandRequest(BaseModel):

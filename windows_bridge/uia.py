@@ -6,11 +6,28 @@ from typing import Any
 from pywinauto import Desktop
 
 from windows_bridge.utils import safe_call
-from windows_bridge.windows import bounds_dict, rect_to_dict
+
+
+def _bounds_dict(left: int, top: int, width: int, height: int) -> dict[str, int]:
+    return {
+        "left": int(left),
+        "top": int(top),
+        "right": int(left + width),
+        "bottom": int(top + height),
+        "width": int(width),
+        "height": int(height),
+        "center_x": int(left + (width / 2)),
+        "center_y": int(top + (height / 2)),
+    }
+
+
+def _rect_to_dict(rect: Any) -> dict[str, int]:
+    left, top, right, bottom = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+    return _bounds_dict(left, top, right - left, bottom - top)
 
 
 def _wrapper_bounds(wrapper: Any) -> dict[str, int]:
-    return safe_call(lambda: rect_to_dict(wrapper.rectangle()), bounds_dict(0, 0, 0, 0))
+    return safe_call(lambda: _rect_to_dict(wrapper.rectangle()), _bounds_dict(0, 0, 0, 0))
 
 
 def _wrapper_name(wrapper: Any) -> str:
@@ -29,6 +46,10 @@ def _wrapper_automation_id(wrapper: Any) -> str:
     return safe_call(lambda: wrapper.element_info.automation_id or "", "")
 
 
+def _wrapper_value(wrapper: Any) -> str:
+    return safe_call(lambda: str(wrapper.get_value() or ""), "")
+
+
 def _wrapper_handle(wrapper: Any) -> int | None:
     handle = safe_call(lambda: int(wrapper.handle), 0)
     return handle or None
@@ -41,6 +62,7 @@ def _node_from_wrapper(wrapper: Any, element_id: str, depth: int, max_depth: int
         "control_type": _wrapper_control_type(wrapper),
         "automation_id": _wrapper_automation_id(wrapper),
         "class_name": _wrapper_class_name(wrapper),
+        "value": _wrapper_value(wrapper),
         "handle": _wrapper_handle(wrapper),
         "enabled": bool(safe_call(lambda: wrapper.is_enabled(), True)),
         "visible": bool(safe_call(lambda: wrapper.is_visible(), True)),

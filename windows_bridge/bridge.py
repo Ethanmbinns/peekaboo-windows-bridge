@@ -24,8 +24,8 @@ class WindowsBridge:
         self.sessions = SessionStore()
         self.clipboard_service = ClipboardService()
         self.file_service = FileService()
-        self.system_service = SystemService()
         self.observation_service = ObservationService(self.sessions)
+        self.system_service = SystemService()
         self.action_service = ActionService(self.sessions, self.observation_service, self.clipboard_service)
 
     def health(self) -> dict[str, Any]:
@@ -37,7 +37,7 @@ class WindowsBridge:
                 "screen_size": {"width": width, "height": height},
                 "failsafe": pyautogui.FAILSAFE,
                 "surfaces": ["observe", "act", "window", "app", "clipboard", "file"],
-                "ocr_available": False,
+                "ocr_available": self.observation_service.ocr_service.available,
                 "screens": self.system_service.screens(),
             },
         }
@@ -78,12 +78,12 @@ class WindowsBridge:
 
     def clipboard(self, payload: ClipboardCommandRequest) -> dict[str, Any]:
         if payload.command == "get":
-            result = self.clipboard_service.get()
+            result = self.clipboard_service.get(payload.format)
             result.pop("format_count", None)
         elif payload.command == "set":
             if payload.text is None:
                 raise RuntimeError("Clipboard set requires text.")
-            result = self.clipboard_service.set(payload.text)
+            result = self.clipboard_service.set(payload.text, payload.format)
         elif payload.command == "clear":
             result = self.clipboard_service.clear()
         else:

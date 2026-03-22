@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import re
 import subprocess
 from typing import Any
 
@@ -11,6 +12,7 @@ import win32con
 import win32gui
 import win32process
 
+from windows_bridge.browser import browser_metadata_for_window, focus_chrome_tab
 from windows_bridge.utils import safe_call
 
 
@@ -216,7 +218,7 @@ def _build_window_info(hwnd: int) -> dict[str, Any]:
     }
 
 
-def list_windows() -> list[dict[str, Any]]:
+def list_windows(include_browser: bool = False) -> list[dict[str, Any]]:
     windows: list[dict[str, Any]] = []
 
     def _enum(hwnd: int, _: int) -> None:
@@ -230,6 +232,17 @@ def list_windows() -> list[dict[str, Any]]:
         windows.append(_build_window_info(hwnd))
 
     win32gui.EnumWindows(_enum, 0)
+    if include_browser:
+        for window in windows:
+            browser = browser_metadata_for_window(window)
+            if browser is not None:
+                window["browser"] = {
+                    "supported": bool(browser.get("supported")),
+                    "page_title": browser.get("page_title"),
+                    "current_url": browser.get("current_url"),
+                    "tab_count": browser.get("tab_count", 0),
+                    "active_tab_title": browser.get("active_tab_title"),
+                }
     windows.sort(key=lambda item: (not item["is_foreground"], item["title"].lower()))
     return windows
 
@@ -269,15 +282,24 @@ def resolve_window(selector: dict[str, Any]) -> dict[str, Any]:
     if hwnd:
         return _build_window_info(int(hwnd))
 
-    windows = list_windows()
+    windows = list_windows(include_browser=bool(selector.get("url_contains")))
     pid = selector.get("pid")
     title_contains = (selector.get("title_contains") or "").lower()
+    title_regex = selector.get("title_regex")
+    url_contains = (selector.get("url_contains") or "").lower()
 
     for window in windows:
         if pid and int(window["pid"]) != int(pid):
             continue
         if title_contains and title_contains not in window["title"].lower():
             continue
+        if title_regex and re.search(str(title_regex), window["title"], flags=re.IGNORECASE) is None:
+            continue
+        if url_contains:
+            browser = window.get("browser") or browser_metadata_for_window(window)
+            current_url = str((browser or {}).get("current_url") or "").lower()
+            if url_contains not in current_url:
+                continue
         return window
 
     raise RuntimeError("Window not found for the provided selector.")
@@ -343,6 +365,13 @@ def switch_to_app(selector: dict[str, Any]) -> dict[str, Any]:
             continue
         return focus_window(int(window["hwnd"]))
     raise RuntimeError("No matching application window found.")
+
+
+def focus_tab(selector: dict[str, Any]) -> dict[str, Any]:
+    window = resolve_window(selector)
+    focus_window(int(window["hwnd"]))
+    browser = focus_chrome_tab(window, selector)
+    return {"window": _build_window_info(int(window["hwnd"])), "browser": browser}
 
 
 def move_window_to_monitor(hwnd: int, monitor_index: int, position: str = "center", use_work_area: bool = True) -> dict[str, Any]:

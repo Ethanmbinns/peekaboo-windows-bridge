@@ -21,17 +21,25 @@ def observe(
     scope: str = "active_window",
     hwnd: int | None = None,
     title_contains: str | None = None,
+    title_regex: str | None = None,
+    url_contains: str | None = None,
     pid: int | None = None,
     monitor: int = 1,
     include_tree: bool = False,
     include_ocr: bool = False,
+    browser_mode: bool = False,
+    include_elements: bool = False,
+    include_clickable_candidates: bool = False,
+    include_regions: bool = False,
+    include_summary: bool = False,
+    debug_overlay: bool = False,
     image_format: str = "png",
     image_quality: int = 85,
 ) -> dict:
     """Capture the current UI state and create or update a session observation."""
     window_selector = None
-    if any(value is not None for value in (hwnd, title_contains, pid)):
-        window_selector = {"hwnd": hwnd, "title_contains": title_contains, "pid": pid}
+    if any(value is not None for value in (hwnd, title_contains, title_regex, url_contains, pid)):
+        window_selector = {"hwnd": hwnd, "title_contains": title_contains, "title_regex": title_regex, "url_contains": url_contains, "pid": pid}
     return bridge.observe(
         ObserveRequest(
             session_id=session_id,
@@ -40,6 +48,12 @@ def observe(
             monitor=monitor,
             include_tree=include_tree,
             include_ocr=include_ocr,
+            browser_mode=browser_mode,
+            include_elements=include_elements,
+            include_clickable_candidates=include_clickable_candidates,
+            include_regions=include_regions,
+            include_summary=include_summary,
+            debug_overlay=debug_overlay,
             image_format=image_format,
             image_quality=image_quality,
         )
@@ -75,6 +89,8 @@ def window(
     command: str,
     hwnd: int | None = None,
     title_contains: str | None = None,
+    title_regex: str | None = None,
+    url_contains: str | None = None,
     pid: int | None = None,
     left: int | None = None,
     top: int | None = None,
@@ -86,8 +102,8 @@ def window(
 ) -> dict:
     """Inspect or control windows with one normalized command surface."""
     selector = None
-    if any(value is not None for value in (hwnd, title_contains, pid)):
-        selector = {"hwnd": hwnd, "title_contains": title_contains, "pid": pid}
+    if any(value is not None for value in (hwnd, title_contains, title_regex, url_contains, pid)):
+        selector = {"hwnd": hwnd, "title_contains": title_contains, "title_regex": title_regex, "url_contains": url_contains, "pid": pid}
     return bridge.window(
         WindowCommandRequest(
             command=command,
@@ -126,9 +142,9 @@ def app(
 
 
 @mcp.tool()
-def clipboard(command: str, text: str | None = None) -> dict:
+def clipboard(command: str, text: str | None = None, format: str = "plain") -> dict:
     """Read or update the text clipboard."""
-    return bridge.clipboard(ClipboardCommandRequest(command=command, text=text))
+    return bridge.clipboard(ClipboardCommandRequest(command=command, text=text, format=format))
 
 
 @mcp.tool()

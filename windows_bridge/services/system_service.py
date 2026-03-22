@@ -5,6 +5,7 @@ from typing import Any
 from windows_bridge.models import AppCommandRequest, WindowCommandRequest
 from windows_bridge.windows import (
     close_window,
+    focus_tab,
     focus_window,
     get_foreground_window,
     get_window_monitor,
@@ -28,7 +29,7 @@ class SystemService:
     def window(self, payload: WindowCommandRequest) -> dict[str, Any]:
         command = payload.command
         if command == "list":
-            return {"windows": list_windows()}
+            return {"windows": list_windows(include_browser=True)}
         if command == "get_active":
             return {"window": get_foreground_window()}
         if payload.selector is None:
@@ -37,6 +38,9 @@ class SystemService:
         window = resolve_window(selector)
         if command == "focus":
             return {"window": focus_window(int(window["hwnd"]))}
+        if command == "focus_tab":
+            focused = focus_tab(selector)
+            return {"window": focused["window"], "browser": focused["browser"]}
         if command in {"minimize", "maximize", "restore"}:
             return {"window": set_window_state(int(window["hwnd"]), command)["window"]}
         if command == "move":

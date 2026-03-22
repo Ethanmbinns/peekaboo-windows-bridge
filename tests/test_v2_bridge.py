@@ -5,11 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+
 from windows_bridge.bridge import WindowsBridge
 from windows_bridge.models import ActRequest, AppCommandRequest, ClipboardCommandRequest, FileCommandRequest, ObserveRequest, WindowCommandRequest
 from windows_bridge.services.action_service import ActionService
 from windows_bridge.services.clipboard_service import ClipboardService
 from windows_bridge.services.file_service import FileService
+from windows_bridge.services.observation_service import ObservationService
 from windows_bridge.services.system_service import SystemService
 from windows_bridge.storage import SessionStore
 from windows_bridge.utils import observation_id, utc_now_iso
@@ -49,6 +52,12 @@ def _observation_record(session_id: str, obs_id: str, *, left: int, top: int, sc
             "monitor": 1,
             "include_tree": False,
             "include_ocr": False,
+            "browser_mode": False,
+            "include_elements": False,
+            "include_clickable_candidates": False,
+            "include_regions": False,
+            "include_summary": False,
+            "debug_overlay": False,
             "image_format": "png",
             "image_quality": 85,
         },
@@ -82,12 +91,16 @@ class FakeClipboardService:
         self.last_text = text
         return self.paste_result
 
-    def get(self) -> dict:
-        return {"text": self.last_text, "has_text": self.last_text is not None, "format_count": 0}
-
-    def set(self, text: str) -> dict:
+    def paste_html(self, text: str) -> bool:
         self.last_text = text
-        return {"text": text, "length": len(text)}
+        return self.paste_result
+
+    def get(self, format: str = "plain") -> dict:
+        return {"text": self.last_text, "has_text": self.last_text is not None, "format_count": 0, "format": format}
+
+    def set(self, text: str, format: str = "plain") -> dict:
+        self.last_text = text
+        return {"text": text, "length": len(text), "format": format}
 
     def clear(self) -> dict:
         self.last_text = None
@@ -173,6 +186,118 @@ class ActionServiceTests(unittest.TestCase):
         self.assertNotEqual(first["observation_id"], second["observation_id"])
         self.assertIn("capture", second)
 
+    def test_click_text_uses_observation_local_candidates(self) -> None:
+        obs = _observation_record("session-text", observation_id(), left=100, top=50)
+        obs["capture"]["ocr"] = [
+            {
+                "id": "ocr_publish",
+                "text": "Publish",
+                "confidence": 0.98,
+                "bounds": {"left": 20, "top": 10, "right": 80, "bottom": 30, "width": 60, "height": 20, "center_x": 50, "center_y": 20},
+                "line_id": "ocr_line_0",
+                "block_id": "ocr_block_0",
+                "source": "ocr",
+            }
+        ]
+        obs["capture"]["clickable_candidates"] = [
+            {
+                "id": "candidate:ocr_publish",
+                "label": "Publish",
+                "bounds": {"left": 20, "top": 10, "right": 80, "bottom": 30, "width": 60, "height": 20, "center_x": 50, "center_y": 20},
+                "confidence": 0.98,
+                "source": "ocr",
+                "role": "text",
+                "target_id": "ocr_publish",
+                "coordinate_space": "observation",
+            }
+        ]
+        self.sessions.put_observation("session-text", obs["observation_id"], obs)
+        with patch("windows_bridge.services.action_service.pyautogui.click") as click:
+            self.service.act(
+                ActRequest(
+                    session_id="session-text",
+                    actions=[{"type": "click_text", "text": "Publish"}],
+                    capture_after=False,
+                )
+            )
+            click.assert_called_with(x=150, y=70, button="left", clicks=1, interval=0.0)
+
+    def test_type_into_text_near_targets_editable_element(self) -> None:
+        obs = _observation_record("session-form", observation_id(), left=100, top=50)
+        obs["capture"]["ocr"] = [
+            {
+                "id": "ocr_email",
+                "text": "Email",
+                "confidence": 0.95,
+                "bounds": {"left": 10, "top": 10, "right": 60, "bottom": 30, "width": 50, "height": 20, "center_x": 35, "center_y": 20},
+                "line_id": "ocr_line_0",
+                "block_id": "ocr_block_0",
+                "source": "ocr",
+            }
+        ]
+        obs["capture"]["browser"] = {
+            "supported": True,
+            "elements": [
+                {
+                    "id": "browser:email-input",
+                    "source": "browser",
+                    "role": "edit",
+                    "name": "Email input",
+                    "value": "",
+                    "bounds": {"left": 80, "top": 8, "right": 220, "bottom": 34, "width": 140, "height": 26, "center_x": 150, "center_y": 21},
+                    "confidence": 1.0,
+                    "clickable": False,
+                    "editable": True,
+                    "enabled": True,
+                    "visible": True,
+                    "parent_id": None,
+                    "region_id": None,
+                    "coordinate_space": "observation",
+                    "target": None,
+                }
+            ],
+        }
+        self.sessions.put_observation("session-form", obs["observation_id"], obs)
+        with (
+            patch("windows_bridge.services.action_service.pyautogui.click") as click,
+            patch.object(self.clipboard, "paste_text", return_value=True) as paste_text,
+        ):
+            self.service.act(
+                ActRequest(
+                    session_id="session-form",
+                    actions=[{"type": "type_into_text_near", "text": "Email", "value": "user@example.com"}],
+                    capture_after=False,
+                )
+            )
+            click.assert_called_with(250, 71)
+            paste_text.assert_called_once_with("user@example.com")
+
+    def test_wait_for_text_reobserves_until_match(self) -> None:
+        initial = _observation_record("session-wait", observation_id(), left=0, top=0)
+        matched = _observation_record("session-wait", observation_id(), left=0, top=0)
+        matched["capture"]["ocr"] = [
+            {
+                "id": "ocr_ready",
+                "text": "Ready",
+                "confidence": 0.9,
+                "bounds": {"left": 0, "top": 0, "right": 50, "bottom": 20, "width": 50, "height": 20, "center_x": 25, "center_y": 10},
+                "line_id": "ocr_line_0",
+                "block_id": "ocr_block_0",
+                "source": "ocr",
+            }
+        ]
+        self.sessions.put_observation("session-wait", initial["observation_id"], initial)
+        with patch.object(self.service, "_reobserve", return_value=matched) as reobserve:
+            response = self.service.act(
+                ActRequest(
+                    session_id="session-wait",
+                    actions=[{"type": "wait_for_text", "text": "Ready", "timeout": 1, "poll_interval": 0}],
+                    capture_after=False,
+                )
+            )
+            self.assertEqual(response["result"]["results"][0]["matched_text"], "Ready")
+            reobserve.assert_called_once()
+
 
 class BridgeShapeTests(unittest.TestCase):
     def test_compact_response_shaping_for_public_surfaces(self) -> None:
@@ -236,6 +361,103 @@ class SystemServiceTests(unittest.TestCase):
             )
             self.assertEqual(response["window"]["monitor"]["index"], 2)
 
+    def test_focus_tab_dispatches_browser_response(self) -> None:
+        service = SystemService()
+        with (
+            patch("windows_bridge.services.system_service.resolve_window", return_value={"hwnd": 10, "bounds": {"left": 0, "top": 0, "width": 100, "height": 100}}),
+            patch("windows_bridge.services.system_service.focus_tab", return_value={"window": {"hwnd": 10}, "browser": {"supported": True, "tab_count": 3}}),
+        ):
+            response = service.window(WindowCommandRequest(command="focus_tab", selector={"hwnd": 10, "title_contains": "Home"}))
+            self.assertTrue(response["browser"]["supported"])
+            self.assertEqual(response["browser"]["tab_count"], 3)
+
+
+class ObservationServiceTests(unittest.TestCase):
+    def test_observe_includes_enriched_metadata(self) -> None:
+        class FakeOCRProvider:
+            available = True
+
+            def extract(self, image: np.ndarray) -> list[dict]:
+                return [
+                    {
+                        "id": "ocr_publish",
+                        "text": "Publish",
+                        "confidence": 0.98,
+                        "bounds": {"left": 20, "top": 12, "right": 90, "bottom": 36, "width": 70, "height": 24, "center_x": 55, "center_y": 24},
+                        "line_id": "ocr_line_0",
+                        "block_id": "ocr_block_0",
+                        "source": "ocr",
+                    }
+                ]
+
+        sessions = SessionStore()
+        service = ObservationService(sessions, ocr_service=MagicMock(extract=FakeOCRProvider().extract, available=True))
+        tree = {
+            "element_id": "0",
+            "name": "Chrome",
+            "control_type": "Window",
+            "automation_id": "",
+            "class_name": "Chrome_WidgetWin_1",
+            "value": "",
+            "handle": 1,
+            "enabled": True,
+            "visible": True,
+            "focused": True,
+            "bounds": {"left": 100, "top": 200, "right": 500, "bottom": 500, "width": 400, "height": 300, "center_x": 300, "center_y": 350},
+            "children": [
+                {
+                    "element_id": "0/0",
+                    "name": "Publish",
+                    "control_type": "Button",
+                    "automation_id": "publish",
+                    "class_name": "Button",
+                    "value": "",
+                    "handle": None,
+                    "enabled": True,
+                    "visible": True,
+                    "focused": False,
+                    "bounds": {"left": 120, "top": 220, "right": 220, "bottom": 250, "width": 100, "height": 30, "center_x": 170, "center_y": 235},
+                    "children": [],
+                }
+            ],
+        }
+        fake_window = {
+            "hwnd": 1,
+            "title": "Home - Google Chrome",
+            "pid": 999,
+            "state": "normal",
+            "process_name": "chrome.exe",
+            "exe": "chrome.exe",
+            "monitor": {"index": 1},
+            "bounds": {"left": 100, "top": 200, "right": 500, "bottom": 500, "width": 400, "height": 300, "center_x": 300, "center_y": 350},
+        }
+        with (
+            patch.object(service, "_resolve_target", return_value=({"scope": "active_window", "window": {"hwnd": 1, "title": "Home - Google Chrome", "pid": 999, "state": "normal"}, "monitor": {"index": 1}, "window_selector": {"hwnd": 1}}, fake_window, fake_window["bounds"])),
+            patch.object(service, "_encode_rect", return_value=(b"png", np.zeros((300, 400, 3), dtype=np.uint8))),
+            patch.object(service, "_save_capture", return_value=Path("C:\\temp\\observation.png")),
+            patch.object(service, "_build_tree", return_value=tree),
+            patch("windows_bridge.services.observation_service.extract_browser_metadata", return_value={"supported": True, "reason": None, "app": "chrome", "page_title": "Home", "current_url": "https://example.com", "scroll": {"x": 0, "y": 0}, "iframes": [], "tab_count": 1, "active_tab_title": "Home", "elements": []}),
+        ):
+            record = service.observe(
+                ObserveRequest(
+                    scope="active_window",
+                    include_ocr=True,
+                    include_elements=True,
+                    include_clickable_candidates=True,
+                    include_regions=True,
+                    include_summary=True,
+                    browser_mode=True,
+                ),
+                resolved_session_id="session-enriched",
+            )
+        capture = record["capture"]
+        self.assertEqual(capture["ocr"][0]["text"], "Publish")
+        self.assertTrue(capture["browser"]["supported"])
+        self.assertTrue(capture["elements"])
+        self.assertTrue(capture["clickable_candidates"])
+        self.assertTrue(capture["regions"])
+        self.assertIn("buttons", capture["summary"])
+
 
 class FileServiceTests(unittest.TestCase):
     def test_file_commands_on_temp_workspace(self) -> None:
@@ -280,6 +502,14 @@ class ClipboardBridgeTests(unittest.TestCase):
         self.assertEqual(set_result["result"]["text"], "hello")
         self.assertEqual(get_result["result"]["text"], "hello")
         self.assertTrue(clear_result["result"]["cleared"])
+
+    def test_clipboard_html_format_is_forwarded(self) -> None:
+        bridge = WindowsBridge()
+        bridge.clipboard_service = FakeClipboardService()
+        set_result = bridge.clipboard(ClipboardCommandRequest(command="set", text="<b>hello</b>", format="html"))
+        get_result = bridge.clipboard(ClipboardCommandRequest(command="get", format="html"))
+        self.assertEqual(set_result["result"]["format"], "html")
+        self.assertEqual(get_result["result"]["format"], "html")
 
 
 if __name__ == "__main__":
